@@ -4,12 +4,17 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from .config import CONFIG, ROOT_DIR
 from .gated_rewriter import GatedRewriter
 from .local_files import LocalDirectoryManager
 from .self_improver import PROTECTED_IMMUNE_FILES, SelfImproverEngine
+from .task_executor import (
+    TaskExecutor,
+    is_actionable_task_request,
+    is_full_codebase_upgrade_request,
+)
 from .ui_designer import THEME_REL_PATH, UI_CAPABILITIES_HELP, UIDesigner, has_ui_intent
 
 NAMED_COLORS: dict[str, str] = {
@@ -51,9 +56,9 @@ HEAL_PATTERNS = [
 
 UPGRADE_ACTION_PATTERNS = [
     r"^\s*/upgrade\s+(.+)$",
-    r"(?:upgrade|improve|extend)\s+(?:your(?:self|\s+own)?(?:\s+code(?:base)?)?)\s+(?:to|with|so\s+that|by\s+adding)\s+(.+)",
-    r"(?:add|create|write|build)\s+(?:a\s+)?(?:new\s+)?(?:skill|capability|feature|module|function)\s+(?:in\s+your\s+code(?:base)?\s+)?(?:to|that|for|which)\s+(.+)",
-    r"(?:rewrite|re\s*write|modify|update)\s+your\s+(?:own\s+)?code(?:base)?\s+(?:to|so\s+that)\s+(.+)",
+    r"(?:upgrade|improve|extend|enhance)\s+(?:your(?:self|\s+own)?(?:\s+code(?:base)?)?)\s+(?:to|with|so\s+that|by\s+adding|for)\s+(.+)",
+    r"(?:add|create|write|build)\s+(?:a\s+)?(?:new\s+)?(?:skill|capability|feature|module|function|tool)\s+(?:in\s+your\s+code(?:base)?\s+)?(?:to|that|for|which)\s+(.+)",
+    r"(?:rewrite|re\s*write|modify|update|change)\s+your\s+(?:own\s+)?code(?:base)?\s+(?:to|so\s+that|with)\s+(.+)",
 ]
 
 FALSE_REFUSAL_MARKERS = (
@@ -76,6 +81,8 @@ class CodebaseAgent:
         *,
         self_improver: SelfImproverEngine,
         local_files: LocalDirectoryManager,
+        harvester: Any = None,
+        analysis_journal: Any = None,
         root_dir: Path = ROOT_DIR,
     ) -> None:
         self.self_improver = self_improver
@@ -83,11 +90,20 @@ class CodebaseAgent:
         self.root_dir = root_dir.resolve()
         self.ui_designer = UIDesigner(self.root_dir)
         self.gated_rewriter = GatedRewriter(self_improver, self.root_dir)
+        self.task_executor = TaskExecutor(
+            self_improver=self_improver,
+            local_files=local_files,
+            harvester=harvester,
+            analysis_journal=analysis_journal,
+            root_dir=self.root_dir,
+        )
 
     def try_handle_message(
-        self, user_message: str
+        self,
+        user_message: str,
+        progress_cb: Callable[[str], None] | None = None,
     ) -> tuple[str, list[dict[str, str]]] | None:
-        """Return (reply_markdown, source_badges) if user_message is a codebase action or capability query."""
+        """Return (reply_markdown, source_badges) if user_message is a codebase action, full upgrade, or task."""
         msg = user_message.strip()
         low = msg.lower()
 
@@ -95,11 +111,11 @@ class CodebaseAgent:
         if any(re.search(pat, low) for pat in HEAL_PATTERNS):
             return self._handle_heal()
 
-        # 2. Undo / Rollback Last Codebase Edit
+        # 2. Undo / Rollback Last Codebase Edit (or coordinated multi-file batch)
         if any(re.search(pat, low) for pat in ROLLBACK_PATTERNS):
             return self._handle_rollback_latest()
 
-        # 3. Asking whether OwnAI can access / rewrite / modify its own codebase
+        # 3. Asking whether MerlinAI can access / rewrite / modify its own codebase
         if any(re.search(pat, low) for pat in CAPABILITY_INQUIRY_PATTERNS):
             return self.build_capability_affirmation()
 
@@ -109,11 +125,27 @@ class CodebaseAgent:
         if explicit_rep is not None:
             return explicit_rep
 
-        # 5. Natural-Language UI Redesign (themes, colours, fonts, layout) -> static/merlin_theme.css
+        # 5. Coordinated Full-Codebase Multi-Layer Upgrade ("upgrade your entire codebase...", "/upgrade-all")
+        is_full, full_goal = is_full_codebase_upgrade_request(msg)
+        if is_full:
+            return self._handle_full_codebase_upgrade(full_goal, progress_cb=progress_cb)
+
+        # 6. Targeted LLM Rewrite of a Named Project File (e.g. "rewrite builtin_tools.py to ...")
+        file_rewrite = self._try_targeted_file_rewrite(msg)
+        if file_rewrite is not None:
+            return file_rewrite
+
+        # 7. Actionable Multi-Step Task Execution ("task: ...", "execute task ...", "create a file docs/...")
+        is_task, extracted_task = is_actionable_task_request(msg)
+        if is_task:
+            res = self.task_executor.execute_task(extracted_task, progress_cb=progress_cb)
+            return res["reply"], res["sources"]
+
+        # 8. Natural-Language UI Redesign (themes, colours, fonts, layout) -> static/merlin_theme.css
         if has_ui_intent(msg):
             return self._handle_ui_request(msg)
 
-        # 6. Natural-Language Config Parameter Self-Rewrite (ai_engine/config.py)
+        # 9. Natural-Language Config Parameter Self-Rewrite (ai_engine/config.py)
         if any(
             k in low
             for k in ("rewrite", "re write", "change", "set", "update", "modify", "edit")
@@ -125,29 +157,81 @@ class CodebaseAgent:
             if cfg_res is not None:
                 return self._format_edit_success(cfg_res, goal=msg)
 
-        # 7. Targeted LLM Rewrite of a Named Project File (e.g. "rewrite builtin_tools.py to ...")
-        file_rewrite = self._try_targeted_file_rewrite(msg)
-        if file_rewrite is not None:
-            return file_rewrite
-
-        # 8. Natural-Language Autonomous Skill / Codebase Upgrade
+        # 10. Natural-Language Autonomous Skill / Single-Goal Codebase Upgrade
         for pat in UPGRADE_ACTION_PATTERNS:
             m = re.search(pat, msg, flags=re.IGNORECASE)
             if m:
                 goal = m.group(1).strip().rstrip(".!?")
                 if len(goal) >= 4:
+                    is_sub_full, sub_goal = is_full_codebase_upgrade_request(msg)
+                    if is_sub_full:
+                        return self._handle_full_codebase_upgrade(sub_goal, progress_cb=progress_cb)
                     return self._handle_upgrade(goal)
 
-        # 9. Vague "change/upgrade your code" with no concrete goal -> honest guidance (never fake success)
+        # 11. General "upgrade/improve/rewrite your codebase" -> run autonomous full-stack codebase upgrade
+        #     instead of refusing with a static help menu!
         if re.search(r"\b(?:upgrade|improve|change|modify|rewrite|re\s*write|edit|update|fix|extend)\b", low) and re.search(
-            r"\byourself\b|\byour\s+(?:own\s+)?(?:code|codebase|program|source|files?)\b|\bown\s+code(?:base)?\b", low
+            r"\byourself\b|\byour\s+(?:own\s+)?(?:entire\s+|whole\s+|full\s+|all\s+)?(?:code|codebase|program|source|files?)\b|\bown\s+code(?:base)?\b",
+            low,
         ):
-            return self._build_upgrade_guidance()
+            return self._handle_full_codebase_upgrade(
+                "autonomous full-stack audit and multi-layer architecture upgrade",
+                progress_cb=progress_cb,
+            )
 
         return None
 
+    def _handle_full_codebase_upgrade(
+        self,
+        goal: str,
+        progress_cb: Callable[[str], None] | None = None,
+    ) -> tuple[str, list[dict[str, str]]]:
+        try:
+            res = self.task_executor.upgrade_entire_codebase(goal, progress_cb=progress_cb)
+            sources = [
+                {
+                    "title": f"Upgraded: {u['file']}",
+                    "section": f"Upgrade #{u.get('upgrade_id', '?')}",
+                    "url": f"local://{u['file']}",
+                }
+                for u in res.get("upgrades", [])
+            ]
+            sources.append(
+                {
+                    "title": "Skill: FullCodebaseUpgrader",
+                    "section": res.get("batch_id", "Multi-Layer"),
+                    "url": "skill://task_executor",
+                }
+            )
+            return res["report"], sources
+        except Exception as exc:
+            return (
+                f"I attempted a multi-layer codebase upgrade, but my safety verifier stopped an unsafe change to protect codebase health:\n`{exc}`",
+                [{"title": "Self-Healer Guard", "section": "Protected", "url": "skill://self_heal"}],
+            )
+
     def run_upgrade_goal(self, goal: str) -> dict[str, Any]:
-        """Route an upgrade goal to the right part of the codebase: UI files or a new Python skill."""
+        """Route an upgrade goal to full-codebase upgrade, multi-step task executor, UI designer, or skill synthesizer."""
+        clean = goal.strip()
+        is_full, full_goal = is_full_codebase_upgrade_request(clean)
+        if is_full or clean.lower() in {
+            "entire code",
+            "entire codebase",
+            "whole codebase",
+            "whole code",
+            "full codebase",
+            "full upgrade",
+            "all code",
+            "upgrade codebase",
+            "upgrade entire code",
+            "upgrade entire codebase",
+        }:
+            return self.task_executor.upgrade_entire_codebase(full_goal or clean)
+
+        is_task, extracted_task = is_actionable_task_request(clean)
+        if is_task:
+            return self.task_executor.execute_task(extracted_task)
+
         if has_ui_intent(goal, require_action=False):
             new_css, notes = self.ui_designer.plan_changes(goal)
             if "styles.css" in goal.lower():
@@ -304,10 +388,10 @@ class CodebaseAgent:
             f"- **Visible Project Files:** {len(entries)} files ({key_files}, ...)\n"
             f"- **Hot-Loaded Skills:** {len(skills)} active ({skill_names})\n"
             f"- **Recorded Upgrades in Backup Vault:** {status['total_upgrades']}\n\n"
-            "You can ask me in plain English right here in chat to inspect or rewrite my code:\n"
-            "1. **Read my code:** *\"What is inside `ai_engine/config.py`?\"* or *\"Show me `server.py`\"*\n"
-            "2. **Rewrite my config or UI live:** *\"Change user chat bubble color to purple in `styles.css`\"* or *\"Set `temperature` to `0.35` in `config.py`\"*\n"
-            "3. **Write & hot-load new Python code:** *\"Upgrade your codebase to check my free disk space\"*\n"
+            "You can ask me in plain English right here in chat to execute tasks or upgrade my entire codebase:\n"
+            "1. **Execute multi-step tasks:** *\"Task: analyze my codebase and save a report to `docs/architecture.md`\"*\n"
+            "2. **Upgrade my entire codebase across layers:** *\"Upgrade your entire codebase\"* or *\"Upgrade your entire code to monitor system stats and modernize the UI\"*\n"
+            "3. **Rewrite specific files, config, or UI live:** *\"Change user chat bubble color to purple\"* or *\"Rewrite `builtin_tools.py` to ...\"*\n"
             "4. **Self-heal or undo:** *\"Run self-heal\"* or *\"Undo your last code change\"*\n\n"
             "Every code edit automatically creates a backup snapshot in `data/code_backups/`, verifies Python AST & compilation, and live-reloads automatically."
         )
@@ -340,23 +424,47 @@ class CodebaseAgent:
         ]
 
     def _handle_rollback_latest(self) -> tuple[str, list[dict[str, str]]]:
-        summary = self.self_improver.get_status_summary()
-        for item in summary["recent_upgrades"]:
-            if not item.get("rolled_back"):
-                res = self.self_improver.rollback_by_id(int(item["id"]))
-                return (
-                    f"Rolled back Upgrade **#{res['upgrade_id']}** on `{res['file']}` and restored the previous healthy snapshot. Live auto-reloader will refresh automatically.",
-                    [
-                        {
-                            "title": f"Rolled Back: {res['file']}",
-                            "section": f"Upgrade #{res['upgrade_id']}",
-                            "url": f"local://{res['file']}",
-                        }
-                    ],
+        history = self.self_improver._read_json_list(self.self_improver.history_path)
+        active = [item for item in history if not item.get("rolled_back")]
+        if not active:
+            return (
+                "There are no active codebase upgrades in history to roll back right now.",
+                [{"title": "Backup Vault", "section": "Clean", "url": "skill://rollback"}],
+            )
+
+        latest = active[-1]
+        batch_id = latest.get("batch_id")
+        if batch_id:
+            batch_items = [item for item in reversed(active) if item.get("batch_id") == batch_id]
+            restored: list[str] = []
+            sources: list[dict[str, str]] = []
+            for b_item in batch_items:
+                res = self.self_improver.rollback_by_id(int(b_item["id"]))
+                restored.append(f"`{res['file']}` (Upgrade **#{res['upgrade_id']}**)")
+                sources.append(
+                    {
+                        "title": f"Rolled Back: {res['file']}",
+                        "section": f"Upgrade #{res['upgrade_id']}",
+                        "url": f"local://{res['file']}",
+                    }
                 )
+            return (
+                f"Rolled back coordinated upgrade batch `{batch_id}` ({len(restored)} files restored to healthy backups): "
+                + ", ".join(restored)
+                + ". Live auto-reloader will refresh automatically.",
+                sources,
+            )
+
+        res = self.self_improver.rollback_by_id(int(latest["id"]))
         return (
-            "There are no active codebase upgrades in history to roll back right now.",
-            [{"title": "Backup Vault", "section": "Clean", "url": "skill://rollback"}],
+            f"Rolled back Upgrade **#{res['upgrade_id']}** on `{res['file']}` and restored the previous healthy snapshot. Live auto-reloader will refresh automatically.",
+            [
+                {
+                    "title": f"Rolled Back: {res['file']}",
+                    "section": f"Upgrade #{res['upgrade_id']}",
+                    "url": f"local://{res['file']}",
+                }
+            ],
         )
 
     def _handle_upgrade(self, goal: str) -> tuple[str, list[dict[str, str]]]:
@@ -483,7 +591,7 @@ class CodebaseAgent:
     ) -> tuple[str, list[dict[str, str]]] | None:
         """Rewrite a specifically named modular project file using the local GPU model + 3-gate verification."""
         m = re.search(
-            r"^\s*(?:please\s+)?(?:rewrite|re\s*write|edit|modify|update|patch)\s+[`'\"]?([A-Za-z0-9_./\\-]+\.(?:py|js|css|html|md))[`'\"]?\s+(?:to|so\s+that|and)\s+(.+)$",
+            r"^\s*(?:please\s+)?(?:rewrite|re\s*write|edit|modify|update|patch|refactor|fix(?:\s+bugs?\s+in)?)\s+[`'\"]?([A-Za-z0-9_./\\-]+\.(?:py|js|css|html|md))[`'\"]?\s+(?:to|so\s+that|and|by)\s+(.+)$",
             msg,
             flags=re.IGNORECASE,
         )

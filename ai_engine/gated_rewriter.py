@@ -28,7 +28,7 @@ SANDBOX_IGNORE = shutil.ignore_patterns(
 )
 
 BLOCK_RE = re.compile(
-    r"<<<<<<< SEARCH\r?\n(.*?)\r?\n=======\r?\n(.*?)\r?\n?>>>>>>> REPLACE",
+    r"<{4,10}\s*SEARCH[ \t]*\r?\n(.*?)\r?\n={4,10}[ \t]*\r?\n(.*?)\r?\n?>{4,10}\s*REPLACE",
     re.DOTALL,
 )
 
@@ -50,7 +50,9 @@ class GateFailure(RuntimeError):
 
 
 def parse_blocks(raw: str) -> list[tuple[str, str]]:
-    text = raw.replace("```diff", "").replace("```python", "").replace("```", "")
+    cleaned = re.sub(r"<think>.*?</think>", "", raw, flags=re.DOTALL | re.IGNORECASE)
+    cleaned = re.sub(r"<think>.*$", "", cleaned, flags=re.DOTALL | re.IGNORECASE)
+    text = cleaned.replace("```diff", "").replace("```python", "").replace("```", "")
     return [(m.group(1), m.group(2)) for m in BLOCK_RE.finditer(text)]
 
 
@@ -113,7 +115,7 @@ class GatedRewriter:
         self.max_attempts = max_attempts
         self.gate_timeout_sec = gate_timeout_sec
 
-    def rewrite(self, rel_path: str, instruction: str) -> dict[str, Any]:
+    def rewrite(self, rel_path: str, instruction: str, *, run_smoke_gate: bool = True) -> dict[str, Any]:
         norm = rel_path.strip().replace("\\", "/").lstrip("/")
         target = self.engine._validate_target_path(norm)  # blocks protected / out-of-project files
         if not target.is_file():
@@ -139,26 +141,41 @@ class GatedRewriter:
 
         for attempt in range(1, self.max_attempts + 1):
             raw = self.engine._generate_code_with_gpu(
-                SYSTEM_PROMPT, user_prompt, temperature=min(0.2 + 0.15 * (attempt - 1), 0.6)
+                SYSTEM_PROMPT,
+                user_prompt,
+                temperature=min(0.2 + 0.15 * (attempt - 1), 0.6),
+                max_tokens=1600,
             )
             try:
                 blocks = parse_blocks(raw)
                 if not blocks:
-                    raise PatchError("Your answer contained no SEARCH/REPLACE blocks.")
-                updated = apply_blocks(norm_original, blocks)
+                    # Fallback for small files (< 160 lines) when model emitted a complete fenced file
+                    fence = re.search(rf"```(?:{re.escape(lang)}|python|javascript|css|html)?\s*\n(.*?)```", raw, re.DOTALL | re.IGNORECASE)
+                    if fence and not is_partial and len(norm_original.splitlines()) <= 160:
+                        candidate_body = fence.group(1).replace("\r\n", "\n").strip() + "\n"
+                        if candidate_body != norm_original and len(candidate_body) >= int(len(norm_original) * 0.6):
+                            updated = candidate_body
+                            blocks = [("(full-file replacement)", "(updated file)")]
+                        else:
+                            raise PatchError("Your answer contained no SEARCH/REPLACE blocks.")
+                    else:
+                        raise PatchError("Your answer contained no SEARCH/REPLACE blocks.")
+                else:
+                    updated = apply_blocks(norm_original, blocks)
                 if updated == norm_original:
                     raise PatchError("The patch did not change the file.")
                 final = updated.replace("\n", "\r\n") if crlf else updated
                 self.engine._validate_code_safety(norm, final)
-                ok, report = self._run_sandbox_gates(norm, final)
-                if not ok:
-                    raise PatchError("Sandbox tests failed:\n" + report)
+                if run_smoke_gate:
+                    ok, report = self._run_sandbox_gates({norm: final})
+                    if not ok:
+                        raise PatchError("Sandbox tests failed:\n" + report)
             except Exception as exc:
                 msg = str(exc)[:900]
                 history.append(f"attempt {attempt}: {msg.splitlines()[0][:180]}")
                 user_prompt = (
                     base_prompt
-                    + f"\n\nYour previous patch was rejected:\n{msg}\nFix the problem and answer again."
+                    + f"\n\nYour previous patch was rejected:\n{msg}\nFix the problem and answer again using exact <<<<<<< SEARCH / ======= / >>>>>>> REPLACE markers."
                 )
                 continue
 
@@ -169,9 +186,13 @@ class GatedRewriter:
                 origin="gated_rewrite",
             )
             gate_lines = [
-                f"- Patch parsed: {len(blocks)} SEARCH/REPLACE block(s)",
+                f"- Patch parsed: {len(blocks)} edit block(s)",
                 "- AST + safety policy: passed",
-                "- Sandbox copy of the project: compiled, booted, self-heal OK",
+                (
+                    "- Sandbox copy of the project: compiled, booted, self-heal OK"
+                    if run_smoke_gate
+                    else "- Bytecode & safety verified (batch smoke gate deferred)"
+                ),
                 f"- Accepted on attempt {attempt}/{self.max_attempts}",
             ]
             if history:
@@ -184,14 +205,25 @@ class GatedRewriter:
             + "\n".join(f"- {h}" for h in history)
         )
 
-    def _run_sandbox_gates(self, rel_path: str, new_content: str) -> tuple[bool, str]:
+    def verify_multi_file_sandbox(self, edits: dict[str, str]) -> tuple[bool, str]:
+        """Run full project smoke gates against multiple candidate file edits at once."""
+        return self._run_sandbox_gates(edits)
+
+    def _run_sandbox_gates(self, edits: dict[str, str] | str, new_content: str | None = None) -> tuple[bool, str]:
+        if isinstance(edits, str):
+            edit_map = {edits: new_content or ""}
+        else:
+            edit_map = edits
         smoke_rel = Path("tests") / "gate_smoke.py"
         if not (self.root_dir / smoke_rel).exists():
             return False, "tests/gate_smoke.py is missing"
         with tempfile.TemporaryDirectory(prefix="merlin_gate_") as tmp:
             sandbox = Path(tmp) / "project"
             shutil.copytree(self.root_dir, sandbox, ignore=SANDBOX_IGNORE)
-            (sandbox / rel_path).write_text(new_content, encoding="utf-8", newline="")
+            for rel_p, content in edit_map.items():
+                dest = sandbox / rel_p
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_text(content, encoding="utf-8", newline="")
             env = os.environ.copy()
             env["MERLINAI_SANDBOX"] = "1"
             env["PYTHONDONTWRITEBYTECODE"] = "1"

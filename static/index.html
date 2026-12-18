@@ -82,8 +82,9 @@
           </p>
           <div class="starter-chips">
             <button class="chip" data-prompt="Hi Merlin! What is your name and what can you do?">Hi Merlin!</button>
+            <button class="chip" data-prompt="Upgrade your entire codebase">Upgrade Entire Codebase</button>
+            <button class="chip" data-prompt="Task: analyze all files in my codebase and save a report to docs/architecture_report.md">Execute Codebase Task</button>
             <button class="chip" data-prompt="/heal">Run Self-Heal Diagnostics</button>
-            <button class="chip" data-prompt="Can you access and rewrite your own codebase?">Codebase Access</button>
             <button class="chip" data-prompt="Take a photo with my webcam">Test Webcam Vision</button>
           </div>
         </div>
@@ -162,12 +163,12 @@
         </div>
 
         <form id="selfUpgradeForm" class="stack-form" style="margin-top: 9px; margin-bottom: 0;">
-          <label class="field-label" for="selfUpgradeInput">AI Self-Upgrade (Writes &amp; Verifies New Python Skill / Config)</label>
+          <label class="field-label" for="selfUpgradeInput">AI Self-Upgrade (Full Codebase, Skills, UI &amp; Config)</label>
           <div class="inline-input">
             <input
               type="text"
               id="selfUpgradeInput"
-              placeholder="e.g. check free disk space, or set temperature to 0.4"
+              placeholder="e.g. upgrade entire codebase, check disk space, or ocean theme"
             />
             <button type="submit" id="selfUpgradeBtn" class="btn btn-accent">Upgrade</button>
           </div>

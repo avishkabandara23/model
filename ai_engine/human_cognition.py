@@ -49,9 +49,10 @@ class HumanStyleCognition:
         low = text.lower()
         if "trigger words: need, upgrade, the" in low:
             return True
-        if text.count("|") >= 10 or text.count("### Skill Name:") >= 2:
+        if text.count("### Skill Name:") >= 2:
             return True
-        if text.count('"') >= 12:
+        # Detect drifted consecutive single-word quote spam ("United" "Germany" "United" ...)
+        if len(re.findall(r'"[A-Za-z]+"\s+"[A-Za-z]+"', text)) >= 6:
             return True
         return False
 

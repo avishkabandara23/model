@@ -24,6 +24,7 @@ class ControlPlane:
         self_improver: Any,
         memory: Any,
         learner: Any,
+        task_executor: Any = None,
         min_workers: int = 2,
         max_workers: int = 8,
     ) -> None:
@@ -31,6 +32,7 @@ class ControlPlane:
         self.self_improver = self_improver
         self.memory = memory
         self.learner = learner
+        self.task_executor = task_executor
         self.max_workers = max_workers
         self.tasks: queue.Queue[tuple[str, dict[str, Any]]] = queue.Queue()
         self.task_registry: dict[str, dict[str, Any]] = {}
@@ -175,6 +177,8 @@ class ControlPlane:
                 self._record_event(f"Worker {worker_id} started {kind} {task_id}")
                 handler: Callable[[dict[str, Any]], str] = {
                     "architecture_review": self._architecture_review,
+                    "execute_task": self._execute_user_task,
+                    "full_codebase_upgrade": self._full_codebase_upgrade,
                 }.get(kind)  # type: ignore[assignment]
                 if handler is None:
                     raise RuntimeError(f"Unknown control-plane task: {kind}")
@@ -222,4 +226,27 @@ class ControlPlane:
         return (
             f"Applied gated architecture upgrade to `{rel_path}` "
             f"for task {payload.get('task_id')}: {result.get('file', rel_path)}"
+        )
+
+    def _execute_user_task(self, payload: dict[str, Any]) -> str:
+        if self.task_executor is None:
+            raise RuntimeError("TaskExecutor is not attached to ControlPlane.")
+        prompt = str(payload.get("task") or payload.get("prompt") or "").strip()
+        if not prompt:
+            raise ValueError("Task prompt cannot be empty.")
+        res = self.task_executor.execute_task(prompt)
+        files = res.get("files") or []
+        return (
+            f"Completed task {payload.get('task_id')} "
+            f"({len(res.get('steps', []))} steps, modified={files or 'none'})"
+        )
+
+    def _full_codebase_upgrade(self, payload: dict[str, Any]) -> str:
+        if self.task_executor is None:
+            raise RuntimeError("TaskExecutor is not attached to ControlPlane.")
+        goal = str(payload.get("goal") or "autonomous full-stack audit and multi-layer architecture upgrade")
+        res = self.task_executor.upgrade_entire_codebase(goal)
+        return (
+            f"Completed full-codebase upgrade {res.get('batch_id')} "
+            f"({len(res.get('files', []))} files upgraded: {res.get('file')})"
         )

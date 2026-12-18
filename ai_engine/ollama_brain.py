@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import time
 from collections.abc import Iterator
@@ -43,6 +44,13 @@ def ollama_available(timeout: float = 1.5) -> bool:
     if installed is None:
         return False
     return CHAT_MODEL in installed or f"{CHAT_MODEL}:latest" in installed
+
+
+def _strip_think_blocks(text: str) -> str:
+    """Remove <think>...</think> reasoning blocks emitted by thinking models like Qwen3."""
+    cleaned = re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL | re.IGNORECASE)
+    cleaned = re.sub(r"<think>.*$", "", cleaned, flags=re.DOTALL | re.IGNORECASE)
+    return cleaned.strip()
 
 
 class OllamaBrain(LocalAIBrain):
@@ -115,6 +123,10 @@ class OllamaBrain(LocalAIBrain):
                 json=payload,
                 timeout=httpx.Timeout(300.0, connect=10.0),
             ) as resp:
+                if resp.status_code == 404 and model != self.chat_model:
+                    self.code_model = self.chat_model
+                    yield from self._chat_stream(self.chat_model, messages, temperature, max_tokens)
+                    return
                 if resp.status_code != 200:
                     body = resp.read().decode("utf-8", "replace")[:300]
                     raise RuntimeError(f"Ollama error {resp.status_code}: {body}")
@@ -159,7 +171,8 @@ class OllamaBrain(LocalAIBrain):
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": user_prompt},
         ]
-        return "".join(self._chat_stream(self.code_model, messages, temperature, max_tokens)).strip()
+        raw = "".join(self._chat_stream(self.code_model, messages, temperature, max_tokens))
+        return _strip_think_blocks(raw)
 
     # ------------------------------------------------------------------ no weight training in this mode
     def train_on_samples(self, samples: list[dict[str, Any]], epochs: int | None = None) -> None:

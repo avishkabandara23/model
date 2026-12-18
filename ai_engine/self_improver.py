@@ -48,15 +48,22 @@ FORBIDDEN_CODE_PATTERNS = [
 ]
 
 BANNED_GENERIC_TRIGGERS = {
-    "a", "about", "add", "all", "an", "and", "any", "are", "ask", "asked",
-    "build", "can", "change", "check", "code", "codebase", "create", "does",
-    "edit", "example", "feature", "file", "files", "for", "from", "get",
-    "give", "have", "help", "hey", "how", "info", "into", "is", "make",
-    "merlin", "merlinai", "modify", "more", "need", "new", "ownai", "please",
-    "python", "run", "set", "show", "skill", "some", "system", "tell",
-    "test", "than", "that", "the", "this", "turn", "ui", "update", "upgrade",
-    "use", "user", "using", "want", "what", "whai", "when", "where", "which",
-    "who", "why", "with", "write", "you", "your",
+    "a", "about", "add", "all", "also", "an", "and", "any", "are", "ask", "asked",
+    "auto", "automatically", "both", "build", "can", "change", "check", "choose",
+    "code", "codebase", "complete", "create", "do", "does", "done", "each", "edit",
+    "entire", "every", "example", "execute", "feature", "file", "files", "find",
+    "first", "fix", "for", "from", "full", "get", "give", "good", "have", "help",
+    "hey", "how", "improve", "info", "into", "is", "item", "just", "keep", "last",
+    "like", "list", "look", "make", "many", "merlin", "merlinai", "modify", "more",
+    "most", "much", "must", "need", "new", "next", "now", "one", "only", "other",
+    "over", "ownai", "part", "pick", "plan", "please", "project", "python", "read",
+    "real", "repo", "report", "review", "run", "same", "save", "scan", "second",
+    "select", "set", "show", "skill", "some", "step", "stop", "such", "sure",
+    "system", "take", "task", "tasks", "tell", "test", "than", "that", "the",
+    "them", "then", "they", "this", "time", "todo", "tool", "tools", "true",
+    "turn", "two", "ui", "update", "upgrade", "use", "useful", "user", "using",
+    "very", "want", "well", "what", "whai", "when", "where", "which", "who",
+    "whole", "why", "with", "work", "write", "you", "your",
 }
 
 
@@ -1122,14 +1129,18 @@ def run(user_message: str) -> str | None:
         return {**res, "attempts": 1, "skill_name": "config_tuning", "code": updated}
 
     def _generate_code_with_gpu(
-        self, system_prompt: str, user_prompt: str, temperature: float = 0.25
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        temperature: float = 0.25,
+        max_tokens: int = 1400,
     ) -> str:
         if hasattr(self.brain, "generate_text"):
             return self.brain.generate_text(
                 system_prompt,
                 user_prompt,
                 temperature=temperature,
-                max_tokens=420,
+                max_tokens=max_tokens,
             )
         messages = [
             {"role": "system", "content": system_prompt},
@@ -1141,6 +1152,7 @@ def run(user_message: str) -> str | None:
         inputs = self.brain._tokenizer(
             prompt_text, return_tensors="pt", truncation=True, max_length=1536
         )
+        cap_tokens = max(128, min(int(max_tokens), 900))
         with self.brain._gpu_lock:
             self.brain._model.eval()
             self.brain._model.config.use_cache = True
@@ -1150,7 +1162,7 @@ def run(user_message: str) -> str | None:
                     with torch.amp.autocast("cuda", dtype=torch.float16):
                         out_ids = self.brain._model.generate(
                             **dev_inputs,
-                            max_new_tokens=420,
+                            max_new_tokens=cap_tokens,
                             do_sample=True,
                             temperature=temperature,
                             top_p=0.9,
@@ -1160,7 +1172,7 @@ def run(user_message: str) -> str | None:
                 else:
                     out_ids = self.brain._model.generate(
                         **dev_inputs,
-                        max_new_tokens=420,
+                        max_new_tokens=cap_tokens,
                         do_sample=True,
                         temperature=temperature,
                         top_p=0.9,
@@ -1172,8 +1184,10 @@ def run(user_message: str) -> str | None:
 
     @staticmethod
     def _extract_python_code(raw: str) -> str:
-        fence = re.search(r"```(?:python)?\s*\n(.*?)```", raw, flags=re.DOTALL | re.IGNORECASE)
-        code = fence.group(1).strip() if fence else raw.strip()
+        cleaned = re.sub(r"<think>.*?</think>", "", raw, flags=re.DOTALL | re.IGNORECASE)
+        cleaned = re.sub(r"<think>.*$", "", cleaned, flags=re.DOTALL | re.IGNORECASE)
+        fence = re.search(r"```(?:python)?\s*\n(.*?)```", cleaned, flags=re.DOTALL | re.IGNORECASE)
+        code = fence.group(1).strip() if fence else cleaned.strip()
         return code + "\n"
 
     @staticmethod

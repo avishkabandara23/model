@@ -47,7 +47,10 @@ self_improver = SelfImproverEngine(
     memory=memory, brain=brain, local_manager=local_files
 )
 codebase_agent = CodebaseAgent(
-    self_improver=self_improver, local_files=local_files
+    self_improver=self_improver,
+    local_files=local_files,
+    harvester=harvester,
+    analysis_journal=analysis_journal,
 )
 learner = AutoInternetLearner(
     brain=brain,
@@ -64,6 +67,7 @@ control_plane = ControlPlane(
     self_improver=self_improver,
     memory=memory,
     learner=learner,
+    task_executor=codebase_agent.task_executor,
 )
 learner.control_plane = control_plane
 code_watcher = LiveCodeWatcher(
@@ -158,6 +162,15 @@ class RollbackRequest(BaseModel):
     upgrade_id: int
 
 
+class TaskExecuteRequest(BaseModel):
+    task: str = Field(..., min_length=3, max_length=3000)
+
+
+class ControlPlaneTaskRequest(BaseModel):
+    kind: str = Field(default="execute_task", min_length=3, max_length=80)
+    payload: dict[str, Any] = Field(default_factory=dict)
+
+
 @app.get("/")
 async def index() -> FileResponse:
     return FileResponse(STATIC_DIR / "index.html")
@@ -208,6 +221,31 @@ async def api_control_plane_status() -> dict[str, Any]:
 async def api_control_plane_tasks() -> dict[str, Any]:
     status = control_plane.status()
     return {"tasks": status["tasks"], "recent_events": status["recent_events"]}
+
+
+@app.post("/api/control-plane/tasks")
+async def api_submit_control_plane_task(req: ControlPlaneTaskRequest) -> dict[str, Any]:
+    try:
+        task_id = control_plane.submit(req.kind, req.payload)
+        return {"task_id": task_id, "kind": req.kind, "status": "queued"}
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/tasks/execute")
+async def api_execute_task(req: TaskExecuteRequest) -> dict[str, Any]:
+    try:
+        return await asyncio.to_thread(
+            codebase_agent.task_executor.execute_task, req.task
+        )
+    except Exception as exc:
+        self_improver.record_incident(
+            component="task_executor",
+            error=str(exc),
+            tb=traceback.format_exc(),
+            auto_heal=False,
+        )
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @app.get("/api/analysis")
@@ -572,30 +610,42 @@ async def api_chat_stream(req: ChatRequest) -> StreamingResponse:
     if not user_msg:
         raise HTTPException(status_code=400, detail="Message cannot be empty.")
 
-    direct = await asyncio.to_thread(codebase_agent.try_handle_message, user_msg)
-    if direct is not None:
-        reply_text, cmd_sources = direct
-        human_cognition.record_exchange(user_msg, reply_text)
-
-        async def _direct_gen():
-            yield f"data: {json.dumps({'type': 'meta', 'sources': cmd_sources, 'queued_topic': None})}\n\n"
-            yield f"data: {json.dumps({'type': 'token', 'text': reply_text})}\n\n"
-            yield f"data: {json.dumps({'type': 'done'})}\n\n"
-
-        return StreamingResponse(_direct_gen(), media_type="text/event-stream")
-
-    local_ctx, passages, sources, queued_topic, media_tags = _prepare_context_and_curiosity(
-        user_msg, req.auto_discover
-    )
     hist = [{"role": t.role, "content": t.content} for t in req.history]
-
     token_queue: queue.Queue[dict[str, Any] | None] = queue.Queue()
 
     def _producer() -> None:
-        lead_buffer = ""
-        flushed_lead = False
-        emitted_all = ""
+        emitted_progress: list[str] = []
+
+        def _on_progress(chunk: str) -> None:
+            if chunk:
+                emitted_progress.append(chunk)
+                token_queue.put({"type": "token", "text": chunk})
+
         try:
+            direct = codebase_agent.try_handle_message(user_msg, progress_cb=_on_progress)
+            if direct is not None:
+                reply_text, cmd_sources = direct
+                token_queue.put(
+                    {"type": "meta", "sources": cmd_sources, "queued_topic": None}
+                )
+                if not emitted_progress:
+                    token_queue.put({"type": "token", "text": reply_text})
+                    final_recorded = reply_text
+                else:
+                    final_recorded = "".join(emitted_progress)
+                human_cognition.record_exchange(user_msg, final_recorded)
+                return
+
+            local_ctx, passages, sources, queued_topic, media_tags = _prepare_context_and_curiosity(
+                user_msg, req.auto_discover
+            )
+            token_queue.put(
+                {"type": "meta", "sources": sources, "queued_topic": queued_topic}
+            )
+
+            lead_buffer = ""
+            flushed_lead = False
+            emitted_all = ""
             for chunk in brain.stream_chat(user_msg, hist, passages, local_ctx):
                 if not flushed_lead:
                     lead_buffer += chunk
@@ -638,11 +688,6 @@ async def api_chat_stream(req: ChatRequest) -> StreamingResponse:
     threading.Thread(target=_producer, daemon=True).start()
 
     async def _event_generator():
-        meta_payload = json.dumps(
-            {"type": "meta", "sources": sources, "queued_topic": queued_topic}
-        )
-        yield f"data: {meta_payload}\n\n"
-
         while True:
             item = await asyncio.to_thread(token_queue.get)
             if item is None:

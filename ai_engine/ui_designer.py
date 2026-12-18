@@ -210,9 +210,9 @@ class UIDesigner:
     def _read_blocks(self) -> dict[str, str]:
         if not self.theme_path.exists():
             return {}
-        text = self.theme_path.read_text(encoding="utf-8")
+        text = self.theme_path.read_text(encoding="utf-8").replace("\r\n", "\n")
         blocks: dict[str, str] = {}
-        for m in re.finditer(r"/\* @block:([a-z_]+) \*/\n(.*?)\n/\* @end:\1 \*/", text, flags=re.DOTALL):
+        for m in re.finditer(r"/\* @block:([a-z_]+) \*/\r?\n(.*?)\r?\n/\* @end:\1 \*/", text, flags=re.DOTALL):
             blocks[m.group(1)] = m.group(2).strip()
         return blocks
 
@@ -398,8 +398,8 @@ class UIDesigner:
                 notes.append("The modern refresh is already applied")
 
         new_css = self._render(blocks)
-        current = self.theme_path.read_text(encoding="utf-8") if self.theme_path.exists() else ""
-        if new_css == current:
+        current = self.theme_path.read_text(encoding="utf-8").replace("\r\n", "\n") if self.theme_path.exists() else ""
+        if new_css.replace("\r\n", "\n") == current:
             return None, notes
         return new_css, notes
 
