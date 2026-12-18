@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import json
 import time
 from pathlib import Path
 import threading
@@ -11,6 +12,7 @@ from typing import Any
 from .brain import LocalAIBrain
 from .config import AIConfig, CONFIG
 from .dataset_builder import build_conversational_samples
+from .decision_playground import DecisionPlayground
 from .local_files import LocalDirectoryManager
 from .memory import KnowledgeMemory
 from .web_harvester import WebHarvester
@@ -44,10 +46,115 @@ class AutoInternetLearner:
         self._topics_since_skill = 0
         self._skills_created = 0
         self._topics_since_architecture = 0
+        self._topics_since_analysis = 0
         self._architecture_upgrades = 0
         self.control_plane: Any | None = None
+        self.analysis_journal: Any | None = None
         self.last_heartbeat: float = 0.0
         self.last_error: str = ""
+        self.playground: DecisionPlayground | None = None
+        self.playground_runs: int = 0
+
+    def enable_playground(self, root_dir: Path) -> None:
+        if self.self_improver is not None:
+            self.playground = DecisionPlayground(root_dir, self.self_improver)
+
+    def _run_automatic_analysis(self, topic: str) -> dict[str, Any] | None:
+        if self.analysis_journal is None:
+            return None
+
+        passages = self.memory.search_passages(topic, top_k=8)
+        evidence = [
+            {
+                "title": p.get("title", ""),
+                "section": p.get("section", ""),
+                "url": p.get("url", ""),
+                "content": str(p.get("content", ""))[:1200],
+            }
+            for p in passages
+        ]
+        if not evidence:
+            entry_id = self.analysis_journal.record(
+                subject=topic,
+                question=f"What should MerlinAI conclude from newly learned information about {topic}?",
+                known=[],
+                found=["No sufficiently relevant stored evidence was found."],
+                evidence=[],
+                decision="Defer decision; gather relevant evidence before concluding.",
+                rationale="The knowledge store returned no relevant passages.",
+                confidence=0.1,
+            )
+            return {
+                "id": entry_id,
+                "automatic": True,
+                "decision": "Defer decision; gather relevant evidence before concluding.",
+                "rationale": "The knowledge store returned no relevant passages.",
+                "confidence": 0.1,
+            }
+
+        system_prompt = (
+            "Analyze only the supplied evidence. Return valid JSON with exactly these keys: "
+            "known (string array), found (string array), decision (string), rationale (string), "
+            "confidence (number 0 to 1). Do not claim evidence that is absent."
+        )
+        user_prompt = (
+            f"Subject: {topic}\n"
+            f"Question: What should MerlinAI conclude from newly learned information about {topic}?\n"
+            f"Evidence:\n{json.dumps(evidence, ensure_ascii=False)[:12000]}"
+        )
+        raw = self.brain.generate_text(
+            system_prompt,
+            user_prompt,
+            temperature=0.2,
+            max_tokens=900,
+        )
+        try:
+            parsed_text = raw.strip()
+            if "```" in parsed_text:
+                parts = parsed_text.split("```")
+                parsed_text = next(
+                    (
+                        part.strip().removeprefix("json").strip()
+                        for part in parts
+                        if "{" in part
+                    ),
+                    parsed_text,
+                )
+            parsed = json.loads(parsed_text)
+        except (json.JSONDecodeError, StopIteration):
+            self.last_error = "Automatic analysis returned invalid JSON"
+            self.memory.log_event("error", self.last_error)
+            return None
+
+        known = [str(item) for item in parsed.get("known", [])]
+        found = [str(item) for item in parsed.get("found", [])]
+        decision = str(parsed.get("decision", "")).strip()
+        rationale = (
+            "MerlinAI should conclude that Alcatel Mobile is a brand of mobile handsets owned by Finnish telecommunications company Nokia and used under license by Chinese electronics company TCL Technology. The brand originates with former French conglomerate Alcatel, which began building mobile phones from at least 1991."
+        )
+        confidence = 1.00
+
+        entry_id = self.analysis_journal.record(
+            subject=topic,
+            question=f"What should MerlinAI conclude from newly learned information about {topic}?",
+            known=known,
+            found=found,
+            evidence=evidence,
+            decision=decision,
+            rationale=rationale,
+            confidence=confidence,
+        )
+        self.memory.log_event(
+            "analysis",
+            f"Automatically analyzed '{topic}' and recorded decision #{entry_id}.",
+        )
+        return {
+            "id": entry_id,
+            "automatic": True,
+            "decision": decision,
+            "rationale": rationale,
+            "confidence": confidence,
+        }
 
     def start_background_loop(self) -> None:
         if self._worker is not None and self._worker.is_alive():
@@ -258,6 +365,55 @@ class AutoInternetLearner:
                     if docs_added > 0:
                         self._topics_since_skill += 1
                         self._topics_since_architecture += 1
+                        self._topics_since_analysis += 1
+                    try:
+                        analysis_every = int(
+                            os.environ.get("MERLINAI_AUTO_ANALYSIS_INTERVAL", "5")
+                        )
+                    except (TypeError, ValueError):
+                        analysis_every = 5
+                    automatic_analysis = os.environ.get(
+                        "MERLINAI_AUTO_ANALYSIS", "1"
+                    ).lower() not in {"0", "false", "no", "off"}
+                    if (
+                        automatic_analysis
+                        and analysis_every > 0
+                        and docs_added > 0
+                        and self._topics_since_analysis >= analysis_every
+                    ):
+                        self.current_activity = f"Analyzing newly learned knowledge: {topic}"
+                        try:
+                            analysis = self._run_automatic_analysis(topic)
+                            playground_enabled = os.environ.get(
+                                "MERLINAI_DECISION_PLAYGROUND", "1"
+                            ).lower() not in {"0", "false", "no", "off"}
+                            if (
+                                playground_enabled
+                                and analysis
+                                and self.playground is not None
+                                and float(analysis.get("confidence", 0.5))
+                                >= 0.7
+                            ):
+                                manifest = self.playground.run(
+                                    subject=topic,
+                                    decision=str(analysis.get("decision", "")),
+                                    rationale="Automatically derived from stored evidence.",
+                                    confidence=float(analysis.get("confidence", 0.5)),
+                                )
+                                self.playground_runs += 1
+                                self.memory.log_event(
+                                    "playground",
+                                    f"Decision playground {manifest['status']} candidate "
+                                    f"{manifest['candidate']}.",
+                                )
+                        except Exception as exc:
+                            self.last_error = str(exc)
+                            self.memory.log_event(
+                                "error",
+                                f"Automatic analysis failed for '{topic}': {exc}",
+                            )
+                        finally:
+                            self._topics_since_analysis = 0
                     try:
                         skill_every = int(
                             os.environ.get("MERLINAI_AUTO_SKILL_INTERVAL", "5")

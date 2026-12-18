@@ -259,6 +259,8 @@ class LocalAIBrain:
             "trainable_lora_params": trainable_params,
             "last_loss": self.last_loss,
             "total_train_steps": self.total_train_steps,
+            "training_supported": True,
+            "training_status": "Local LoRA training available",
         }
 
     def _build_chat_messages(

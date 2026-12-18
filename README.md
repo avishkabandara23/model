@@ -50,6 +50,7 @@ architecture-review work from the learner. It creates workers according to
 tasks only through the gated rewriter and application smoke gate.
 
 - Status: `GET /api/control-plane`
+- Task registry: `GET /api/control-plane/tasks`
 - Add workers up to the configured maximum: `POST /api/control-plane/workers?count=1` — Local Self-Learning & Self-Healing GPU AI
 
 A **100% private, self-hosted conversational AI** engineered for an **NVIDIA GeForce GTX 1650 (4 GB VRAM)** laptop server — with **zero Gemini, ChatGPT, or cloud AI APIs**.

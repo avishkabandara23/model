@@ -12,6 +12,8 @@ if not exist ".venv\Scripts\python.exe" (
 set CRASH_COUNT=0
 set MERLINAI_SUPERVISED=1
 set OWNAI_SUPERVISED=1
+if not defined MERLINAI_OLLAMA_MODEL set MERLINAI_OLLAMA_MODEL=qwen3:4b
+if not defined MERLINAI_OLLAMA_CODE_MODEL set MERLINAI_OLLAMA_CODE_MODEL=qwen2.5-coder:3b
 
 :server_loop
 echo ============================================================

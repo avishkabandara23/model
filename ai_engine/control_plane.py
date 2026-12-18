@@ -33,6 +33,8 @@ class ControlPlane:
         self.learner = learner
         self.max_workers = max_workers
         self.tasks: queue.Queue[tuple[str, dict[str, Any]]] = queue.Queue()
+        self.task_registry: dict[str, dict[str, Any]] = {}
+        self.max_queued_tasks = int(os.environ.get("MERLINAI_CONTROL_QUEUE_MAX", "32"))
         self.workers: dict[str, threading.Thread] = {}
         self.worker_alive: dict[str, bool] = {}
         self._stop_event = threading.Event()
@@ -97,8 +99,28 @@ class ControlPlane:
         self.last_event = "Control plane stopped"
 
     def submit(self, kind: str, payload: dict[str, Any] | None = None) -> str:
+        if self.tasks.qsize() >= self.max_queued_tasks:
+            raise RuntimeError(
+                f"Control-plane queue limit reached ({self.max_queued_tasks}); "
+                "wait for workers to finish."
+            )
         task_id = uuid.uuid4().hex[:12]
-        self.tasks.put((kind, {"task_id": task_id, **(payload or {})}))
+        task = {"task_id": task_id, **(payload or {})}
+        with self._lock:
+            self.task_registry[task_id] = {
+                "id": task_id,
+                "kind": kind,
+                "status": "queued",
+                "submitted_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            }
+            if len(self.task_registry) > 100:
+                oldest = sorted(
+                    self.task_registry,
+                    key=lambda item: self.task_registry[item].get("submitted_at", ""),
+                )[:20]
+                for item in oldest:
+                    self.task_registry.pop(item, None)
+        self.tasks.put((kind, task))
         self._record_event(f"Queued {kind} task {task_id}")
         return task_id
 
@@ -120,6 +142,7 @@ class ControlPlane:
             "last_event": self.last_event,
             "current_tasks": dict(self.current_tasks),
             "recent_events": list(self.recent_events),
+            "tasks": list(self.task_registry.values())[-20:],
         }
 
     def _worker_loop(self, worker_id: str) -> None:
@@ -135,7 +158,11 @@ class ControlPlane:
                 break
             try:
                 task_id = payload.get("task_id", "unknown")
-                self.current_tasks[worker_id] = f"{kind}:{task_id}"
+                with self._lock:
+                    self.current_tasks[worker_id] = f"{kind}:{task_id}"
+                    if task_id in self.task_registry:
+                        self.task_registry[task_id]["status"] = "running"
+                        self.task_registry[task_id]["worker"] = worker_id
                 self._record_event(f"Worker {worker_id} started {kind} {task_id}")
                 handler: Callable[[dict[str, Any]], str] = {
                     "architecture_review": self._architecture_review,
@@ -144,14 +171,24 @@ class ControlPlane:
                     raise RuntimeError(f"Unknown control-plane task: {kind}")
                 result = handler(payload)
                 self.completed += 1
+                with self._lock:
+                    if task_id in self.task_registry:
+                        self.task_registry[task_id]["status"] = "completed"
+                        self.task_registry[task_id]["result"] = result
                 self._record_event(result)
                 self.memory.log_event("control_plane", result)
             except Exception as exc:
                 self.failed += 1
+                with self._lock:
+                    task_id = payload.get("task_id", "unknown")
+                    if task_id in self.task_registry:
+                        self.task_registry[task_id]["status"] = "failed"
+                        self.task_registry[task_id]["error"] = str(exc)
                 self._record_event(f"Worker {worker_id} failed: {exc}")
                 self.memory.log_event("error", self.last_event)
             finally:
-                self.current_tasks.pop(worker_id, None)
+                with self._lock:
+                    self.current_tasks.pop(worker_id, None)
                 self.tasks.task_done()
         with self._lock:
             self.worker_alive[worker_id] = False

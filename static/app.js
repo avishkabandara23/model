@@ -16,6 +16,9 @@ const statDocs = document.getElementById("statDocs");
 const statSamples = document.getElementById("statSamples");
 const statSteps = document.getElementById("statSteps");
 const statLoss = document.getElementById("statLoss");
+const stepsMetricLabel = document.getElementById("stepsMetricLabel");
+const lossMetricLabel = document.getElementById("lossMetricLabel");
+const lossChartLabel = document.getElementById("lossChartLabel");
 const untrainedBadge = document.getElementById("untrainedBadge");
 const lossSparkline = document.getElementById("lossSparkline");
 
@@ -51,6 +54,7 @@ const logsList = document.getElementById("logsList");
 const upgradesList = document.getElementById("upgradesList");
 const docsList = document.getElementById("docsList");
 const queueList = document.getElementById("queueList");
+const analysisList = document.getElementById("analysisList");
 
 const skillsCountBadge = document.getElementById("skillsCountBadge");
 const healStatusBox = document.getElementById("healStatusBox");
@@ -565,9 +569,44 @@ async function rollbackUpgrade(upgradeId) {
   refreshStatus();
 }
 
-function renderSparkline(runs) {
+function renderSparkline(runs, trainingSupported = true, knowledge = null) {
   lossSparkline.innerHTML = "";
-  if (!runs || runs.length === 0) return;
+  if (trainingSupported === false) {
+    const ns = "http://www.w3.org/2000/svg";
+    const docs = knowledge ? knowledge.documents_learned : 0;
+    const passages = knowledge ? knowledge.passages_indexed : 0;
+    const samples = knowledge ? knowledge.total_training_samples : 0;
+    const values = [docs, passages, samples].map(Number);
+    const max = Math.max(...values, 1);
+    values.forEach((value, index) => {
+      const bar = document.createElementNS(ns, "rect");
+      const height = 5 + (value / max) * 34;
+      bar.setAttribute("x", String(38 + index * 76));
+      bar.setAttribute("y", String(46 - height));
+      bar.setAttribute("width", "38");
+      bar.setAttribute("height", String(height));
+      bar.setAttribute("rx", "4");
+      bar.setAttribute("fill", index === 0 ? "#6e7cff" : index === 1 ? "#34d399" : "#f59e0b");
+      lossSparkline.appendChild(bar);
+    });
+    const labels = ["Docs", "Passages", "Pairs"];
+    labels.forEach((label, index) => {
+      const text = document.createElementNS(ns, "text");
+      text.setAttribute("x", String(57 + index * 76));
+      text.setAttribute("y", "47");
+      text.setAttribute("text-anchor", "middle");
+      text.setAttribute("fill", "#929bab");
+      text.setAttribute("font-size", "8");
+      text.textContent = label;
+      lossSparkline.appendChild(text);
+    });
+    return;
+  }
+  if (!runs || runs.length === 0) {
+    lossSparkline.innerHTML =
+      '<text x="130" y="27" text-anchor="middle" fill="#929bab" font-size="10">No LoRA runs in this backend</text>';
+    return;
+  }
 
   const ordered = [...runs].reverse();
   const points = [];
@@ -716,9 +755,22 @@ async function refreshStatus() {
 
     statDocs.textContent = kn.documents_learned;
     statSamples.textContent = kn.total_training_samples;
-    statSteps.textContent = hw.total_train_steps;
-    statLoss.textContent = hw.last_loss !== null ? hw.last_loss.toFixed(3) : "—";
-    untrainedBadge.textContent = `${kn.untrained_samples} buffered for GPU`;
+    if (hw.training_supported === false) {
+      if (stepsMetricLabel) stepsMetricLabel.textContent = "Docs Ingested";
+      if (lossMetricLabel) lossMetricLabel.textContent = "Knowledge Pairs";
+      if (lossChartLabel) lossChartLabel.textContent = "Ollama Knowledge Activity";
+      statSteps.textContent = kn.documents_learned;
+      statLoss.textContent = kn.total_training_samples;
+      untrainedBadge.textContent =
+        `${kn.passages_indexed} passages • ${kn.untrained_samples} pending samples`;
+    } else {
+      if (stepsMetricLabel) stepsMetricLabel.textContent = "GPU Steps";
+      if (lossMetricLabel) lossMetricLabel.textContent = "Latest Loss";
+      if (lossChartLabel) lossChartLabel.textContent = "Continual LoRA Training Loss";
+      statSteps.textContent = hw.total_train_steps;
+      statLoss.textContent = hw.last_loss !== null ? hw.last_loss.toFixed(3) : "—";
+      untrainedBadge.textContent = `${kn.untrained_samples} buffered for GPU`;
+    }
 
     autoLearnToggle.checked = lr.enabled;
     learnerActivity.textContent = lr.current_activity;
@@ -779,7 +831,7 @@ async function refreshStatus() {
       })}`;
     }
 
-    renderSparkline(kn.recent_training_runs);
+    renderSparkline(kn.recent_training_runs, hw.training_supported !== false, kn);
 
     // Activity logs
     logsList.innerHTML = "";
@@ -828,6 +880,22 @@ async function refreshStatus() {
       li.appendChild(sub);
       queueList.appendChild(li);
     });
+
+    if (analysisList) {
+      analysisList.innerHTML = "";
+      (data.analysis_journal || []).forEach((entry) => {
+        const li = document.createElement("li");
+        li.className = "feed-item";
+        li.innerHTML = `<strong>${entry.subject}</strong> — ${entry.decision}`;
+        const sub = document.createElement("span");
+        sub.className = "feed-sub";
+        sub.textContent =
+          `${entry.question} • confidence ${Math.round(entry.confidence * 100)}% • ` +
+          `${entry.created_at.replace("T", " ").replace("Z", " UTC")}`;
+        li.appendChild(sub);
+        analysisList.appendChild(li);
+      });
+    }
   } catch (_e) {
     engineStatusText.textContent = "Reloading updated code...";
   }

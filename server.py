@@ -30,6 +30,7 @@ from ai_engine.control_plane import ControlPlane
 from ai_engine.live_reloader import LiveCodeWatcher
 from ai_engine.local_files import LocalDirectoryManager
 from ai_engine.human_cognition import human_cognition
+from ai_engine.analysis_journal import AnalysisJournal
 from ai_engine.memory import KnowledgeMemory
 from ai_engine.ollama_brain import create_brain
 from ai_engine.self_improver import SelfImproverEngine
@@ -38,6 +39,7 @@ from ai_engine.web_harvester import WebHarvester
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 
 memory = KnowledgeMemory(CONFIG.db_path, seed_topics=CONFIG.seed_topics)
+analysis_journal = AnalysisJournal(CONFIG.db_path)
 local_files = LocalDirectoryManager(memory=memory)
 harvester = WebHarvester(CONFIG)
 brain = create_brain(CONFIG)
@@ -55,6 +57,8 @@ learner = AutoInternetLearner(
     self_improver=self_improver,
     config=CONFIG,
 )
+learner.analysis_journal = analysis_journal
+learner.enable_playground(ROOT_DIR)
 control_plane = ControlPlane(
     root_dir=ROOT_DIR,
     self_improver=self_improver,
@@ -173,6 +177,8 @@ async def api_status() -> dict[str, Any]:
             "topics_since_skill": learner._topics_since_skill,
             "architecture_upgrades": learner._architecture_upgrades,
             "topics_since_architecture": learner._topics_since_architecture,
+            "topics_since_analysis": learner._topics_since_analysis,
+            "playground_runs": learner.playground_runs,
             "heartbeat_age_sec": round(
                 max(0.0, time.monotonic() - learner.last_heartbeat),
                 1,
@@ -189,12 +195,127 @@ async def api_status() -> dict[str, Any]:
         "control_plane": control_plane.status(),
         "knowledge": stats,
         "human_cognition": human_cognition.status(),
+        "analysis_journal": analysis_journal.recent(10),
     }
 
 
 @app.get("/api/control-plane")
 async def api_control_plane_status() -> dict[str, Any]:
     return control_plane.status()
+
+
+@app.get("/api/control-plane/tasks")
+async def api_control_plane_tasks() -> dict[str, Any]:
+    status = control_plane.status()
+    return {"tasks": status["tasks"], "recent_events": status["recent_events"]}
+
+
+@app.get("/api/analysis")
+async def api_analysis(limit: int = Query(20, ge=1, le=100)) -> dict[str, Any]:
+    return {"entries": analysis_journal.recent(limit)}
+
+
+@app.post("/api/analysis")
+async def api_record_analysis(req: dict[str, Any]) -> dict[str, Any]:
+    required = ("subject", "question", "known", "found", "evidence", "decision", "rationale")
+    missing = [key for key in required if key not in req]
+    if missing:
+        raise HTTPException(status_code=422, detail=f"Missing fields: {', '.join(missing)}")
+    entry_id = analysis_journal.record(
+        subject=str(req["subject"]),
+        question=str(req["question"]),
+        known=list(req["known"]),
+        found=list(req["found"]),
+        evidence=list(req["evidence"]),
+        decision=str(req["decision"]),
+        rationale=str(req["rationale"]),
+        confidence=float(req.get("confidence", 0.5)),
+    )
+    return {"id": entry_id}
+
+
+@app.post("/api/analysis/analyze")
+async def api_analyze_topic(req: dict[str, Any]) -> dict[str, Any]:
+    subject = str(req.get("subject", "")).strip()
+    question = str(req.get("question", subject)).strip()
+    if not subject or not question:
+        raise HTTPException(status_code=422, detail="subject and question are required")
+
+    passages = memory.search_passages(question or subject, top_k=8)
+    evidence = [
+        {
+            "title": p.get("title", ""),
+            "section": p.get("section", ""),
+            "url": p.get("url", ""),
+            "content": str(p.get("content", ""))[:1200],
+        }
+        for p in passages
+    ]
+    if not evidence:
+        entry_id = analysis_journal.record(
+            subject=subject,
+            question=question,
+            known=[],
+            found=["No sufficiently relevant stored evidence was found."],
+            evidence=[],
+            decision="Defer decision; gather relevant evidence before concluding.",
+            rationale="The knowledge store returned no relevant passages.",
+            confidence=0.1,
+        )
+        return {"id": entry_id}
+
+    system_prompt = (
+        "Analyze only the supplied evidence. Return valid JSON with exactly these keys: "
+        "known (string array), found (string array), decision (string), rationale (string), "
+        "confidence (number 0 to 1). Do not claim evidence that is absent."
+    )
+    evidence_text = json.dumps(evidence, ensure_ascii=False)[:12000]
+    user_prompt = (
+        f"Subject: {subject}\nQuestion: {question}\nEvidence:\n{evidence_text}\n\n"
+        "Known should be prior/store-supported facts. Found should be conclusions supported "
+        "by the evidence. Decision should be an actionable conclusion or explicit deferral."
+    )
+    raw = await asyncio.to_thread(
+        brain.generate_text,
+        system_prompt,
+        user_prompt,
+        0.2,
+        900,
+    )
+    try:
+        parsed_text = raw.strip()
+        if "```" in parsed_text:
+            parts = parsed_text.split("```")
+            parsed_text = next(
+                (part.strip().removeprefix("json").strip() for part in parts if "{" in part),
+                parsed_text,
+            )
+        parsed = json.loads(parsed_text)
+    except (json.JSONDecodeError, StopIteration):
+        raise HTTPException(status_code=502, detail="Model did not return valid analysis JSON")
+
+    known = [str(x) for x in parsed.get("known", [])]
+    found = [str(x) for x in parsed.get("found", [])]
+    decision = str(parsed.get("decision", "")).strip()
+    rationale = str(parsed.get("rationale", "")).strip()
+    try:
+        confidence = float(parsed.get("confidence", 0.5))
+    except (TypeError, ValueError):
+        confidence = 0.5
+    if not decision or not rationale:
+        raise HTTPException(status_code=502, detail="Model analysis omitted decision or rationale")
+
+    entry_id = analysis_journal.record(
+        subject=subject,
+        question=question,
+        known=known,
+        found=found,
+        evidence=evidence,
+        decision=decision,
+        rationale=rationale,
+        confidence=confidence,
+    )
+    return {"id": entry_id}
 
 
 @app.post("/api/control-plane/workers")

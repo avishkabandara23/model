@@ -4,8 +4,8 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>MerlinAI — Local Self-Learning GPU AI</title>
-  <link rel="stylesheet" href="/static/styles.css?v=1.9" />
-  <link rel="stylesheet" href="/static/merlin_theme.css?v=1.9" />
+  <link rel="stylesheet" href="/static/styles.css?v=2.3" />
+  <link rel="stylesheet" href="/static/merlin_theme.css?v=2.3" />
 </head>
 <body>
   <div class="app-layout">
@@ -131,17 +131,17 @@
             <strong id="statSamples">0</strong>
           </div>
           <div class="metric-box">
-            <span class="metric-label">GPU Steps</span>
+            <span class="metric-label" id="stepsMetricLabel">GPU Steps</span>
             <strong id="statSteps">0</strong>
           </div>
           <div class="metric-box">
-            <span class="metric-label">Latest Loss</span>
+            <span class="metric-label" id="lossMetricLabel">Latest Loss</span>
             <strong id="statLoss">—</strong>
           </div>
         </div>
         <div class="loss-chart-wrap">
           <div class="chart-caption">
-            <span>Continual LoRA Training Loss</span>
+            <span id="lossChartLabel">Continual LoRA Training Loss</span>
             <span id="untrainedBadge" class="muted-small">0 buffered</span>
           </div>
           <svg id="lossSparkline" viewBox="0 0 260 48" preserveAspectRatio="none"></svg>
@@ -257,6 +257,7 @@
           <button class="tab" data-tab="upgradesTab">Upgrades</button>
           <button class="tab" data-tab="docsTab">Web Pages</button>
           <button class="tab" data-tab="queueTab">Queue</button>
+          <button class="tab" data-tab="analysisTab">Analysis</button>
         </div>
         <div id="logsTab" class="tab-pane active">
           <ul id="logsList" class="feed-list"></ul>
@@ -270,10 +271,13 @@
         <div id="queueTab" class="tab-pane">
           <ul id="queueList" class="feed-list"></ul>
         </div>
+        <div id="analysisTab" class="tab-pane">
+          <ul id="analysisList" class="feed-list"></ul>
+        </div>
       </div>
     </aside>
   </div>
 
-  <script src="/static/app.js?v=1.9"></script>
+  <script src="/static/app.js?v=2.3"></script>
 </body>
 </html>

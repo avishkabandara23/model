@@ -23,8 +23,8 @@ from .brain import LocalAIBrain
 from .config import AIConfig, CONFIG
 
 OLLAMA_URL = os.environ.get("MERLINAI_OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/")
-CHAT_MODEL = os.environ.get("MERLINAI_OLLAMA_MODEL", "qwen2.5:3b")
-CODE_MODEL = os.environ.get("MERLINAI_OLLAMA_CODE_MODEL", CHAT_MODEL)
+CHAT_MODEL = os.environ.get("MERLINAI_OLLAMA_MODEL", "qwen3:4b")
+CODE_MODEL = os.environ.get("MERLINAI_OLLAMA_CODE_MODEL", "qwen2.5-coder:3b")
 NUM_CTX = int(os.environ.get("MERLINAI_OLLAMA_CTX", "6144"))
 
 
@@ -87,6 +87,7 @@ class OllamaBrain(LocalAIBrain):
             "model": model,
             "messages": messages,
             "stream": True,
+            "think": False,
             "keep_alive": "10m",
             "options": {
                 "temperature": temperature,
@@ -197,6 +198,8 @@ class OllamaBrain(LocalAIBrain):
             "trainable_lora_params": 0,
             "last_loss": None,
             "total_train_steps": 0,
+            "training_supported": False,
+            "training_status": "Ollama knowledge ingestion active; LoRA weight training unavailable",
         }
 
 
