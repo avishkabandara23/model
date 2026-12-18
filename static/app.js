@@ -21,6 +21,11 @@ const lossSparkline = document.getElementById("lossSparkline");
 
 const autoLearnToggle = document.getElementById("autoLearnToggle");
 const learnerActivity = document.getElementById("learnerActivity");
+const processLearnerActivity = document.getElementById("processLearnerActivity");
+const processControlPlane = document.getElementById("processControlPlane");
+const processWorkers = document.getElementById("processWorkers");
+const processTasks = document.getElementById("processTasks");
+const processUpdatedAt = document.getElementById("processUpdatedAt");
 const learnForm = document.getElementById("learnForm");
 const learnInput = document.getElementById("learnInput");
 const learnBtn = document.getElementById("learnBtn");
@@ -713,6 +718,32 @@ async function refreshStatus() {
 
     autoLearnToggle.checked = lr.enabled;
     learnerActivity.textContent = lr.current_activity;
+
+    if (processLearnerActivity) {
+      processLearnerActivity.textContent = lr.current_activity || "Idle";
+    }
+
+    const cp = data.control_plane;
+    if (processControlPlane) {
+      processControlPlane.textContent = cp && cp.active ? "Active" : "Inactive";
+    }
+    if (processWorkers) {
+      processWorkers.textContent = cp
+        ? `${cp.alive_workers} / ${cp.workers}`
+        : "0 / 0";
+    }
+    if (processTasks) {
+      processTasks.textContent = cp
+        ? `${cp.queued_tasks} queued • ${cp.completed} done • ${cp.failed} failed`
+        : "0 queued • 0 done";
+    }
+    if (processUpdatedAt) {
+      processUpdatedAt.textContent = `Updated ${new Date().toLocaleTimeString([], {
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+      })}`;
+    }
 
     renderSparkline(kn.recent_training_runs);
 

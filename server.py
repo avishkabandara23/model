@@ -26,6 +26,7 @@ from ai_engine.auto_learner import AutoInternetLearner
 from ai_engine.brain import LocalAIBrain
 from ai_engine.codebase_agent import CodebaseAgent
 from ai_engine.config import CONFIG, ROOT_DIR
+from ai_engine.control_plane import ControlPlane
 from ai_engine.live_reloader import LiveCodeWatcher
 from ai_engine.local_files import LocalDirectoryManager
 from ai_engine.memory import KnowledgeMemory
@@ -53,6 +54,13 @@ learner = AutoInternetLearner(
     self_improver=self_improver,
     config=CONFIG,
 )
+control_plane = ControlPlane(
+    root_dir=ROOT_DIR,
+    self_improver=self_improver,
+    memory=memory,
+    learner=learner,
+)
+learner.control_plane = control_plane
 code_watcher = LiveCodeWatcher(
     memory=memory,
     brain=brain,
@@ -68,9 +76,11 @@ async def lifespan(_app: FastAPI):
     local_files.scan_and_ingest_all()
     self_improver.run_self_diagnostics_and_heal()
     learner.start_background_loop()
+    control_plane.start()
     code_watcher.start()
     yield
     code_watcher.stop()
+    control_plane.stop()
     learner.stop()
 
 
@@ -170,8 +180,22 @@ async def api_status() -> dict[str, Any]:
         },
         "self_improver": self_improver.get_status_summary(),
         "live_reload": code_watcher.get_telemetry(),
+        "control_plane": control_plane.status(),
         "knowledge": stats,
     }
+
+
+@app.get("/api/control-plane")
+async def api_control_plane_status() -> dict[str, Any]:
+    return control_plane.status()
+
+
+@app.post("/api/control-plane/workers")
+async def api_spawn_control_plane_workers(count: int = Query(1, ge=1, le=8)) -> dict[str, Any]:
+    status = control_plane.status()
+    target = min(status["alive_workers"] + count, control_plane.max_workers)
+    control_plane.ensure_workers(target)
+    return control_plane.status()
 
 
 @app.get("/api/local")

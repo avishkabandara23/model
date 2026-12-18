@@ -1,20 +1,18 @@
 import re
+import math
 
-SKILL_NAME = "analyze_image"
-SKILL_DESCRIPTION = "Analyzes images using AI."
-TRIGGERS = ["analyze image", "image analysis", "image processing"]
+SKILL_NAME = "choose_and_one_useful"
+SKILL_DESCRIPTION = "Chooses and provides a useful information about one of the objects or concepts."
+TRIGGERS = ["choose", "and", "one"]
 
 def run(user_message: str) -> str | None:
     low = user_message.lower()
+    
     if not any(t in low for t in TRIGGERS):
         return None
-    # Placeholder for actual image analysis logic
-    # This is just to demonstrate how you can handle different types of inputs
-    if "image" in low:
-        return "Image detected!"
-    else:
-        return "No image found."
-
-# Example usage:
-print(run("This is an image with text"))  # Output: Image detected!
-print(run("No image here"))              # Output: No image found.
+    
+    # Example useful information - calculating the number of digits in a large integer
+    example_number = 2010 * 79 + 179  # 2010 JO179 reference, slightly modified to fit the skill's purpose
+    num_digits = int(math.log10(example_number)) + 1
+    
+    return f"The number {example_number} has {num_digits} digits."

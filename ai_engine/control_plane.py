@@ -1,0 +1,167 @@
+"""Supervised worker pool for MerlinAI background and architecture tasks."""
+
+from __future__ import annotations
+
+import os
+import queue
+import threading
+import time
+import uuid
+from pathlib import Path
+from typing import Any, Callable
+
+from .gated_rewriter import GatedRewriter
+
+
+class ControlPlane:
+    """Creates and supervises in-process workers, with bounded task queues."""
+
+    def __init__(
+        self,
+        *,
+        root_dir: Path,
+        self_improver: Any,
+        memory: Any,
+        learner: Any,
+        min_workers: int = 2,
+        max_workers: int = 8,
+    ) -> None:
+        self.root_dir = root_dir.resolve()
+        self.self_improver = self_improver
+        self.memory = memory
+        self.learner = learner
+        self.max_workers = max_workers
+        self.tasks: queue.Queue[tuple[str, dict[str, Any]]] = queue.Queue()
+        self.workers: dict[str, threading.Thread] = {}
+        self.worker_alive: dict[str, bool] = {}
+        self._stop_event = threading.Event()
+        self._lock = threading.Lock()
+        self.completed: int = 0
+        self.failed: int = 0
+        self.last_event: str = "Control plane stopped"
+        self.rewriter = GatedRewriter(self_improver, self.root_dir)
+        self.ensure_workers(min_workers)
+
+    def ensure_workers(self, count: int) -> int:
+        count = max(0, min(count, self.max_workers))
+        with self._lock:
+            dead = [
+                worker_id
+                for worker_id, thread in self.workers.items()
+                if not thread.is_alive()
+            ]
+            for worker_id in dead:
+                self.workers.pop(worker_id, None)
+                self.worker_alive.pop(worker_id, None)
+            alive = sum(thread.is_alive() for thread in self.workers.values())
+            to_create = count - alive
+        for _ in range(max(0, to_create)):
+            self.spawn_worker()
+        return len(self.workers)
+
+    def spawn_worker(self) -> str:
+        worker_id = f"worker-{uuid.uuid4().hex[:8]}"
+        thread = threading.Thread(
+            target=self._worker_loop,
+            args=(worker_id,),
+            name=f"MerlinAI-{worker_id}",
+            daemon=True,
+        )
+        with self._lock:
+            self.workers[worker_id] = thread
+            self.worker_alive[worker_id] = False
+        thread.start()
+        return worker_id
+
+    def start(self) -> None:
+        self._stop_event.clear()
+        try:
+            configured = int(os.environ.get("MERLINAI_CONTROL_WORKERS", "2"))
+        except (TypeError, ValueError):
+            configured = 2
+        self.ensure_workers(configured)
+        self.last_event = f"Control plane active with {len(self.workers)} workers"
+        self.memory.log_event("control_plane", self.last_event)
+
+    def stop(self) -> None:
+        self._stop_event.set()
+        for _ in range(len(self.workers)):
+            self.tasks.put(("stop", {}))
+        self.last_event = "Control plane stopped"
+
+    def submit(self, kind: str, payload: dict[str, Any] | None = None) -> str:
+        task_id = uuid.uuid4().hex[:12]
+        self.tasks.put((kind, {"task_id": task_id, **(payload or {})}))
+        self.last_event = f"Queued {kind} task {task_id}"
+        return task_id
+
+    def submit_architecture_review(self, topic: str) -> str:
+        return self.submit("architecture_review", {"topic": topic})
+
+    def status(self) -> dict[str, Any]:
+        with self._lock:
+            alive = sum(
+                worker.is_alive() for worker in self.workers.values()
+            )
+        return {
+            "active": not self._stop_event.is_set(),
+            "workers": len(self.workers),
+            "alive_workers": alive,
+            "queued_tasks": self.tasks.qsize(),
+            "completed": self.completed,
+            "failed": self.failed,
+            "last_event": self.last_event,
+        }
+
+    def _worker_loop(self, worker_id: str) -> None:
+        with self._lock:
+            self.worker_alive[worker_id] = True
+        while not self._stop_event.is_set():
+            try:
+                kind, payload = self.tasks.get(timeout=0.5)
+            except queue.Empty:
+                continue
+            if kind == "stop":
+                self.tasks.task_done()
+                break
+            try:
+                handler: Callable[[dict[str, Any]], str] = {
+                    "architecture_review": self._architecture_review,
+                }.get(kind)  # type: ignore[assignment]
+                if handler is None:
+                    raise RuntimeError(f"Unknown control-plane task: {kind}")
+                result = handler(payload)
+                self.completed += 1
+                self.last_event = result
+                self.memory.log_event("control_plane", result)
+            except Exception as exc:
+                self.failed += 1
+                self.last_event = f"Worker {worker_id} failed: {exc}"
+                self.memory.log_event("error", self.last_event)
+            finally:
+                self.tasks.task_done()
+        with self._lock:
+            self.worker_alive[worker_id] = False
+
+    def _architecture_review(self, payload: dict[str, Any]) -> str:
+        candidates = [
+            "ai_engine/live_reloader.py",
+            "ai_engine/memory.py",
+            "ai_engine/brain.py",
+            "server.py",
+        ]
+        rel_path = candidates[self.completed % len(candidates)]
+        topic = str(payload.get("topic", "general reliability"))
+        goal = (
+            "Review this architecture component and make one conservative improvement "
+            f"inspired by {topic!r}. Improve reliability, maintainability, or learning "
+            "throughput; keep the change small and preserve public behavior. Never "
+            "remove safety checks."
+        )
+        result = self.rewriter.rewrite(rel_path, goal)
+        if hasattr(self.learner, "_architecture_upgrades"):
+            self.learner._architecture_upgrades += 1
+        return (
+            f"Applied gated architecture upgrade to `{rel_path}` "
+            f"for task {payload.get('task_id')}: {result.get('file', rel_path)}"
+        )

@@ -42,6 +42,16 @@ $env:MERLINAI_AUTO_ARCHITECTURE_INTERVAL="20"
 Set `MERLINAI_AUTO_ARCHITECTURE=0` to disable architecture upgrades. Protected
 immune-system files are never selected for autonomous rewrites. — Local Self-Learning & Self-Healing GPU AI
 
+## Worker control plane
+
+The control plane supervises a bounded in-process worker pool and receives
+architecture-review work from the learner. It creates workers according to
+`MERLINAI_CONTROL_WORKERS` (default `2`, maximum `8`) and executes architecture
+tasks only through the gated rewriter and application smoke gate.
+
+- Status: `GET /api/control-plane`
+- Add workers up to the configured maximum: `POST /api/control-plane/workers?count=1` — Local Self-Learning & Self-Healing GPU AI
+
 A **100% private, self-hosted conversational AI** engineered for an **NVIDIA GeForce GTX 1650 (4 GB VRAM)** laptop server — with **zero Gemini, ChatGPT, or cloud AI APIs**.
 
 MerlinAI runs its own neural network weights locally on your GPU, **automatically learns and fine-tunes itself from the internet**, and **inspects, self-heals, and self-upgrades its own codebase live**.

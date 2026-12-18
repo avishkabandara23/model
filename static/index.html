@@ -4,8 +4,8 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>MerlinAI — Local Self-Learning GPU AI</title>
-  <link rel="stylesheet" href="/static/styles.css?v=1.4" />
-  <link rel="stylesheet" href="/static/merlin_theme.css" />
+  <link rel="stylesheet" href="/static/styles.css?v=1.6" />
+  <link rel="stylesheet" href="/static/merlin_theme.css?v=1.6" />
 </head>
 <body>
   <div class="app-layout">
@@ -27,6 +27,34 @@
           <button id="clearChatBtn" class="btn btn-ghost" title="Clear conversation">Clear Chat</button>
         </div>
       </header>
+
+      <section id="modelProcessPanel" class="model-process-panel" aria-live="polite">
+        <div class="process-heading">
+          <div>
+            <span class="process-indicator" aria-hidden="true"></span>
+            <strong>Live model process</strong>
+          </div>
+          <span id="processUpdatedAt" class="process-updated">Waiting for status...</span>
+        </div>
+        <div class="process-grid">
+          <div class="process-item process-item-wide">
+            <span class="process-label">Learner</span>
+            <strong id="processLearnerActivity">Idle</strong>
+          </div>
+          <div class="process-item">
+            <span class="process-label">Control plane</span>
+            <strong id="processControlPlane">Inactive</strong>
+          </div>
+          <div class="process-item">
+            <span class="process-label">Workers</span>
+            <strong id="processWorkers">0 / 0</strong>
+          </div>
+          <div class="process-item">
+            <span class="process-label">Tasks</span>
+            <strong id="processTasks">0 queued • 0 done</strong>
+          </div>
+        </div>
+      </section>
 
       <section id="chatMessages" class="chat-messages">
         <div class="welcome-card" id="welcomeCard">
@@ -228,6 +256,6 @@
     </aside>
   </div>
 
-  <script src="/static/app.js?v=1.4"></script>
+  <script src="/static/app.js?v=1.6"></script>
 </body>
 </html>

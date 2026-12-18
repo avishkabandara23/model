@@ -10,11 +10,9 @@ from typing import Any
 from .brain import LocalAIBrain
 from .config import AIConfig, CONFIG
 from .dataset_builder import build_conversational_samples
-from .gated_rewriter import GatedRewriter
 from .local_files import LocalDirectoryManager
 from .memory import KnowledgeMemory
 from .web_harvester import WebHarvester
-from .config import ROOT_DIR
 
 
 class AutoInternetLearner:
@@ -46,11 +44,7 @@ class AutoInternetLearner:
         self._skills_created = 0
         self._topics_since_architecture = 0
         self._architecture_upgrades = 0
-        self._gated_rewriter = (
-            GatedRewriter(self_improver, ROOT_DIR)
-            if self_improver is not None
-            else None
-        )
+        self.control_plane: Any | None = None
 
     def start_background_loop(self) -> None:
         if self._worker is not None and self._worker.is_alive():
@@ -309,45 +303,14 @@ class AutoInternetLearner:
                         architecture_enabled
                         and architecture_every > 0
                         and self._topics_since_architecture >= architecture_every
-                        and self._gated_rewriter is not None
+                        and hasattr(self, "control_plane")
+                        and self.control_plane is not None
                     ):
-                        candidates = [
-                            "ai_engine/live_reloader.py",
-                            "ai_engine/memory.py",
-                            "ai_engine/auto_learner.py",
-                            "ai_engine/brain.py",
-                            "server.py",
-                        ]
-                        rel_path = candidates[
-                            self._architecture_upgrades % len(candidates)
-                        ]
+                        task_id = self.control_plane.submit_architecture_review(topic)
                         self.current_activity = (
-                            f"Proposing architecture upgrade for {rel_path}"
+                            f"Control plane queued architecture review {task_id}"
                         )
-                        goal = (
-                            "Review this recently relevant architecture component and make "
-                            "one conservative improvement for reliability, maintainability, "
-                            "or learning throughput inspired by "
-                            f"{topic!r}. Keep the change small, preserve public behavior "
-                            "unless improvement requires a compatible change, and never "
-                            "remove safety checks."
-                        )
-                        try:
-                            result = self._gated_rewriter.rewrite(rel_path, goal)
-                            self._architecture_upgrades += 1
-                            self.memory.log_event(
-                                "upgrade",
-                                "Autonomous learner applied gated architecture upgrade "
-                                f"to '{rel_path}' inspired by '{topic}'.",
-                            )
-                        except Exception as exc:
-                            self.memory.log_event(
-                                "error",
-                                f"Autonomous architecture upgrade failed for "
-                                f"'{rel_path}': {exc}",
-                            )
-                        finally:
-                            self._topics_since_architecture = 0
+                        self._topics_since_architecture = 0
                 except Exception as exc:
                     self.memory.complete_topic(topic, success=False)
                     self.memory.log_event("error", f"Auto-learn error on '{topic}': {exc}")
