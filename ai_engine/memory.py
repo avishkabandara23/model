@@ -11,7 +11,39 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-STOPWORDS = {
+TASK_SCAFFOLD_WORDS = {
+    "action", "add", "all", "analyse", "analyze", "app", "application", "architecture",
+    "audit", "auto", "automatically", "background", "backup", "bubble", "bubbles",
+    "build", "button", "buttons", "called", "capability", "change", "chat", "check",
+    "class", "classes", "clean", "clear", "code", "codebase", "color", "colour",
+    "complete", "config", "convert", "count", "create", "css", "current", "dark",
+    "data", "debug", "default", "design", "detail", "details", "diagnostic",
+    "diagnostics", "dir", "directories", "directory", "disk", "doc", "docs",
+    "document", "documentation", "edit", "endpoint", "endpoints", "entire", "error",
+    "example", "examples", "execute", "export", "extend", "fast", "feature", "file",
+    "files", "find", "fix", "folder", "folders", "font", "full", "function",
+    "functions", "generate", "get", "give", "goal", "guide", "heal", "health",
+    "helper", "html", "implement", "improve", "index", "info", "information",
+    "input", "inspect", "install", "interface", "into", "issue", "issues", "item",
+    "json", "key", "layout", "learn", "learning", "light", "line", "lines", "list",
+    "live", "load", "local", "log", "logs", "look", "make", "markdown", "merlin",
+    "merlinai", "message", "messages", "metric", "metrics", "mode", "model",
+    "modern", "modify", "module", "modules", "monitor", "named", "new", "note",
+    "notes", "now", "output", "overview", "own", "ownai", "page", "panel", "patch",
+    "perform", "plan", "please", "polish", "print", "program", "project", "prompt",
+    "quick", "read", " refactor", "refactor", "refresh", "reload", "repair",
+    "replace", "reply", "repo", "report", "request", "research", "reset", "result",
+    "results", "review", "rewrite", "rollback", "route", "routes", "run", "save",
+    "scan", "script", "scripts", "search", "section", "self", "server", "set",
+    "short", "show", "sidebar", "simple", "skill", "skills", "source", "sources",
+    "space", "start", "stat", "stats", "status", "step", "steps", "store", "stored",
+    "style", "styles", "subsystem", "subsystems", "summarize", "summary", "support",
+    "switch", "system", "table", "task", "tasks", "telemetry", "temperature", "test",
+    "tests", "text", "theme", "time", "todo", "token", "tokens", "tool", "tools",
+    "topic", "txt", " undo", "undo", "update", "upgrade", "use", "user", "using",
+    "verify", "version", "web", "whole", "window", "work", "worker", "workers",
+    "workspace", "write",
+}
     "a", "about", "abotu", "afternoon", "an", "and", "any", "are", "as", "at", "awesome",
     "be", "but", "by", "bye", "can", "cool", "could", "day", "did", "do", "does",
     "doing", "evening", "explain", "explian", "fine", "for", "from", "give", "going", "good",
@@ -23,7 +55,7 @@ STOPWORDS = {
     "these", "they", "this", "to", "today", "up", "us", "waht", "was", "wat", "we", "well",
     "were", "whai", "what", "whats", "when", "where", "which", "wich", "who", "whos", "why", "will",
     "with", "wht", "would", "yo", "you", "your",
-}
+STOPWORDS = {
 
 CASUAL_PATTERNS = re.compile(
     r"^\s*(?:(?:hi+|hello+|hey+|yo+|howdy|sup|greetings)(?:\s+merlin(?:ai)?)?|"
@@ -59,7 +91,7 @@ def is_casual_conversation(message: str) -> bool:
         return True
     if CASUAL_PATTERNS.match(stripped):
         return True
-    tokens = re.findall(r"[A-Za-z0-9]{2,}", stripped.lower())
+    tokens = re.findall(r"[A-Za-z0-9]{2,STOPWORDS = {", stripped.lower())
     meaningful = [t for t in tokens if t not in STOPWORDS]
     return len(meaningful) == 0
 
@@ -201,7 +233,7 @@ class KnowledgeMemory:
             if bad_ids:
                 placeholders = ",".join("?" for _ in bad_ids)
                 conn.execute(
-                    f"DELETE FROM training_samples WHERE id IN ({placeholders})",
+                    f"DELETE FROM training_samples WHERE id IN ({placeholdersSTOPWORDS = {)",
                     bad_ids,
                 )
                 removed += len(bad_ids)
@@ -217,7 +249,7 @@ class KnowledgeMemory:
                     bad_q.append(int(qr["id"]))
             if bad_q:
                 q_ph = ",".join("?" for _ in bad_q)
-                conn.execute(f"DELETE FROM topic_queue WHERE id IN ({q_ph})", bad_q)
+                conn.execute(f"DELETE FROM topic_queue WHERE id IN ({q_phSTOPWORDS = {)", bad_q)
 
             # Remove accidental "Hello, world" greeting scrape documents if present
             conn.execute(
@@ -431,7 +463,7 @@ class KnowledgeMemory:
             CONVERSATIONAL_ANCHORS, k=min(anchor_count, len(CONVERSATIONAL_ANCHORS))
         )
         for p, r in chosen_anchors:
-            batch.append({"user_prompt": p, "assistant_reply": r, "trained_count": 1})
+            batch.append({"user_prompt": p, "assistant_reply": r, "trained_count": 1STOPWORDS = {)
 
         random.shuffle(batch)
         return batch
@@ -449,7 +481,7 @@ class KnowledgeMemory:
         placeholders = ",".join("?" for _ in sample_ids)
         with self._write_lock, self._connect() as conn:
             conn.execute(
-                f"UPDATE training_samples SET trained_count = trained_count + 1 WHERE id IN ({placeholders})",
+                f"UPDATE training_samples SET trained_count = trained_count + 1 WHERE id IN ({placeholdersSTOPWORDS = {)",
                 sample_ids,
             )
 
@@ -492,8 +524,8 @@ class KnowledgeMemory:
             stale_ids = [int(r["id"]) for r in rows if str(r["url"]) not in valid_urls]
             if stale_ids:
                 ph = ",".join("?" for _ in stale_ids)
-                conn.execute(f"DELETE FROM training_samples WHERE doc_id IN ({ph})", stale_ids)
-                conn.execute(f"DELETE FROM documents WHERE id IN ({ph})", stale_ids)
+                conn.execute(f"DELETE FROM training_samples WHERE doc_id IN ({phSTOPWORDS = {)", stale_ids)
+                conn.execute(f"DELETE FROM documents WHERE id IN ({phSTOPWORDS = {)", stale_ids)
                 removed = len(stale_ids)
         return removed
 
@@ -502,7 +534,7 @@ class KnowledgeMemory:
         if is_casual_conversation(query):
             return []
 
-        raw_tokens = re.findall(r"[A-Za-z0-9]{3,}", query.lower())
+        raw_tokens = re.findall(r"[A-Za-z0-9]{3,STOPWORDS = {", query.lower())
         keywords = [t for t in raw_tokens if t not in STOPWORDS]
         if not keywords:
             return []
@@ -513,7 +545,7 @@ class KnowledgeMemory:
             if kw not in seen:
                 seen.add(kw)
                 unique_kw.append(kw)
-        fts_query = " OR ".join(f'"{kw}"' for kw in unique_kw[:8])
+        fts_query = " OR ".join(f'"{kwSTOPWORDS = {"' for kw in unique_kw[:8])
 
         with self._connect() as conn:
             rows = conn.execute(
@@ -545,7 +577,7 @@ class KnowledgeMemory:
             if sc > -1.2:
                 continue
             item = dict(r)
-            title_low = f"{item['title']} {item.get('topic', '')}".lower()
+            title_low = f"{item['title']STOPWORDS = { {item.get('topic', '')STOPWORDS = {".lower()
             content_low = str(item["content"]).lower()
             has_title_kw = any(kw in title_low for kw in unique_kw)
             if has_title_kw:
@@ -575,7 +607,7 @@ class KnowledgeMemory:
                 words = [
                     w
                     for w in candidate.split()
-                    if w.lower() not in {"work", "mean", "please", "you", "your", "today"}
+                    if w.lower() not in {"work", "mean", "please", "you", "your", "today"STOPWORDS = {
                 ]
                 if 1 <= len(words) <= 6:
                     joined = " ".join(words)
@@ -584,7 +616,7 @@ class KnowledgeMemory:
 
         tokens = [
             t
-            for t in re.findall(r"[A-Za-z][A-Za-z0-9+#.\-]{3,}", user_message)
+            for t in re.findall(r"[A-Za-z][A-Za-z0-9+#.\-]{3,STOPWORDS = {", user_message)
             if t.lower() not in STOPWORDS
         ]
         if 1 <= len(tokens) <= 4:
@@ -652,4 +684,4 @@ class KnowledgeMemory:
             "recent_documents": [dict(r) for r in recent_docs],
             "recent_logs": [dict(r) for r in logs],
             "upcoming_topics": [dict(r) for r in next_topics],
-        }
+        STOPWORDS = {

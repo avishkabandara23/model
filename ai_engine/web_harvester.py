@@ -62,6 +62,58 @@ class WebHarvester:
             "Accept-Language": "en-US,en;q=0.9",
         }
 
+    def harvest_topic(self, topic_or_url: str) -> list[HarvestedDocument]:
+        """Alias for `harvest()` used by agentic tool calls."""
+        return self.harvest(topic_or_url)
+
+    def harvest_fast(
+        self, topic_or_url: str, max_sources: int = 3, timeout_sec: float = 5.0
+    ) -> list[HarvestedDocument]:
+        """Fast multi-source lookup when a user task or chat query hits an unknown topic."""
+        query = topic_or_url.strip()
+        if not query:
+            return []
+
+        if query.startswith(("http://", "https://")):
+            doc = self.fetch_url(query, topic=query)
+            return [doc] if doc else []
+
+        results: list[HarvestedDocument] = []
+
+        # 1. Wikipedia (with automatic keyword simplification fallback if long phrase has 0 hits)
+        wiki_docs = self._harvest_wikipedia(query, max_articles=1, timeout_sec=timeout_sec)
+        results.extend(wiki_docs)
+
+        # 2. DuckDuckGo Instant Answer
+        if len(results) < max_sources:
+            ddg_doc = self._harvest_duckduckgo_instant(query, timeout_sec=timeout_sec)
+            if ddg_doc:
+                results.append(ddg_doc)
+
+        # 3. Technical / Programming / Library queries -> StackOverflow + GitHub public APIs
+        if len(results) < max_sources:
+            so_doc = self._harvest_stackoverflow(query, timeout_sec=timeout_sec)
+            if so_doc:
+                results.append(so_doc)
+
+        if len(results) < max_sources:
+            gh_doc = self._harvest_github_topic(query, timeout_sec=timeout_sec)
+            if gh_doc:
+                results.append(gh_doc)
+
+        # 4. ArXiv or Open Web Article fallback if still < 2 sources
+        if len(results) < 2:
+            arxiv_doc = self._harvest_arxiv(query, timeout_sec=timeout_sec)
+            if arxiv_doc:
+                results.append(arxiv_doc)
+
+        if len(results) == 0:
+            web_doc = self._harvest_public_web_article(query, timeout_sec=timeout_sec)
+            if web_doc:
+                results.append(web_doc)
+
+        return results[:max_sources]
+
     def harvest(self, topic_or_url: str) -> list[HarvestedDocument]:
         """Harvest clean documents for either a direct URL or a search topic."""
         query = topic_or_url.strip()
@@ -83,12 +135,22 @@ class WebHarvester:
         if ddg_doc:
             results.append(ddg_doc)
 
-        # 3. Open Web Article via Hacker News Algolia search (reads real public articles)
+        # 3. StackOverflow & GitHub public REST APIs for technical/software topics
+        if len(results) < 2:
+            so_doc = self._harvest_stackoverflow(query)
+            if so_doc:
+                results.append(so_doc)
+        if len(results) < 2:
+            gh_doc = self._harvest_github_topic(query)
+            if gh_doc:
+                results.append(gh_doc)
+
+        # 4. Open Web Article via Hacker News Algolia search (reads real public articles)
         web_doc = self._harvest_public_web_article(query)
         if web_doc:
             results.append(web_doc)
 
-        # 4. ArXiv research summary for science/tech/math queries
+        # 5. ArXiv research summary for science/tech/math queries
         if len(results) < 2:
             arxiv_doc = self._harvest_arxiv(query)
             if arxiv_doc:
@@ -252,6 +314,32 @@ class WebHarvester:
                 if search_resp.status_code != 200:
                     return []
                 hits = search_resp.json().get("query", {}).get("search", [])
+                if not hits:
+                    # Fallback: simplify multi-word task phrase to top 2-3 core keywords
+                    kw = [
+                        w
+                        for w in re.findall(r"[A-Za-z][A-Za-z0-9+#.\-]{2,}", query)
+                        if w.lower()
+                        not in {
+                            "how", "what", "why", "explain", "guide", "tutorial", "overview",
+                            "summary", "example", "examples", "using", "with", "about", "build",
+                            "create", "write", "implement", "best", "practices", "details",
+                        }
+                    ]
+                    if 1 <= len(kw) < len(query.split()):
+                        short_q = " ".join(kw[:3])
+                        retry_resp = client.get(
+                            api_url,
+                            params={
+                                "action": "query",
+                                "list": "search",
+                                "srsearch": short_q,
+                                "srlimit": max_articles,
+                                "format": "json",
+                            },
+                        )
+                        if retry_resp.status_code == 200:
+                            hits = retry_resp.json().get("query", {}).get("search", [])
                 for hit in hits[:max_articles]:
                     page_title = hit.get("title")
                     if not page_title:
@@ -341,10 +429,13 @@ class WebHarvester:
                 break
         return sections
 
-    def _harvest_duckduckgo_instant(self, query: str) -> HarvestedDocument | None:
+    def _harvest_duckduckgo_instant(
+        self, query: str, timeout_sec: float | None = None
+    ) -> HarvestedDocument | None:
+        req_timeout = timeout_sec if timeout_sec is not None else self.config.http_timeout_sec
         try:
             with httpx.Client(
-                headers=self._headers, timeout=self.config.http_timeout_sec
+                headers=self._headers, timeout=req_timeout
             ) as client:
                 resp = client.get(
                     "https://api.duckduckgo.com/",
@@ -403,11 +494,14 @@ class WebHarvester:
         except Exception:
             return None
 
-    def _harvest_public_web_article(self, query: str) -> HarvestedDocument | None:
+    def _harvest_public_web_article(
+        self, query: str, timeout_sec: float | None = None
+    ) -> HarvestedDocument | None:
         """Find a high-signal public web article via HN Algolia open index and read it politely."""
+        req_timeout = timeout_sec if timeout_sec is not None else self.config.http_timeout_sec
         try:
             with httpx.Client(
-                headers=self._headers, timeout=self.config.http_timeout_sec
+                headers=self._headers, timeout=req_timeout
             ) as client:
                 resp = client.get(
                     "https://hn.algolia.com/api/v1/search",
@@ -429,11 +523,14 @@ class WebHarvester:
             return None
         return None
 
-    def _harvest_arxiv(self, query: str) -> HarvestedDocument | None:
+    def _harvest_arxiv(
+        self, query: str, timeout_sec: float | None = None
+    ) -> HarvestedDocument | None:
         """Fetch open-access scientific paper abstracts from ArXiv API."""
+        req_timeout = timeout_sec if timeout_sec is not None else self.config.http_timeout_sec
         try:
             with httpx.Client(
-                headers=self._headers, timeout=self.config.http_timeout_sec
+                headers=self._headers, timeout=req_timeout
             ) as client:
                 resp = client.get(
                     "https://export.arxiv.org/api/query",
@@ -471,6 +568,125 @@ class WebHarvester:
                     topic=query,
                     summary=sections[0][1][:550],
                     sections=sections,
+                )
+        except Exception:
+            return None
+
+    def _harvest_stackoverflow(
+        self, query: str, timeout_sec: float | None = None
+    ) -> HarvestedDocument | None:
+        """Search StackOverflow's official unauthenticated REST API for technical/programming knowledge."""
+        req_timeout = timeout_sec if timeout_sec is not None else self.config.http_timeout_sec
+        try:
+            with httpx.Client(headers=self._headers, timeout=req_timeout) as client:
+                resp = client.get(
+                    "https://api.stackexchange.com/2.3/search/excerpts",
+                    params={
+                        "order": "desc",
+                        "sort": "relevance",
+                        "q": query,
+                        "site": "stackoverflow",
+                        "pagesize": 4,
+                    },
+                )
+                if resp.status_code != 200:
+                    return None
+                items = resp.json().get("items", [])
+                sections: list[tuple[str, str]] = []
+                first_qid: int | None = None
+                for item in items:
+                    title = _clean_whitespace(
+                        BeautifulSoup(item.get("title") or "", "html.parser").get_text(" ")
+                    )
+                    excerpt = _clean_whitespace(
+                        BeautifulSoup(item.get("excerpt") or item.get("body") or "", "html.parser").get_text(" ")
+                    )
+                    qid = item.get("question_id")
+                    if len(excerpt) >= 60:
+                        heading = title[:95] if title else "Technical Solution"
+                        sections.append((heading, excerpt[:1600]))
+                        if first_qid is None and qid:
+                            first_qid = int(qid)
+                if not sections:
+                    return None
+                url = (
+                    f"https://stackoverflow.com/questions/{first_qid}"
+                    if first_qid
+                    else f"https://stackoverflow.com/search?q={urllib.parse.quote_plus(query)}"
+                )
+                return HarvestedDocument(
+                    url=url,
+                    title=f"StackOverflow Technical Reference: {query[:70]}",
+                    source="stackoverflow",
+                    topic=query,
+                    summary=sections[0][1][:550],
+                    sections=sections[:4],
+                )
+        except Exception:
+            return None
+
+    def _harvest_github_topic(
+        self, query: str, timeout_sec: float | None = None
+    ) -> HarvestedDocument | None:
+        """Search GitHub's official public REST API for libraries, tools, protocols, and SDKs."""
+        req_timeout = timeout_sec if timeout_sec is not None else self.config.http_timeout_sec
+        gh_headers = {**self._headers, "Accept": "application/vnd.github+json"}
+        try:
+            with httpx.Client(headers=gh_headers, timeout=req_timeout) as client:
+                resp = client.get(
+                    "https://api.github.com/search/repositories",
+                    params={"q": query, "sort": "stars", "order": "desc", "per_page": 3},
+                )
+                if resp.status_code != 200:
+                    return None
+                repos = resp.json().get("items", [])
+                if not repos:
+                    return None
+                sections: list[tuple[str, str]] = []
+                primary_url = ""
+                primary_name = ""
+                for repo in repos[:3]:
+                    full_name = repo.get("full_name") or ""
+                    desc = _clean_whitespace(repo.get("description") or "")
+                    html_url = repo.get("html_url") or ""
+                    lang = repo.get("language") or "Multi-language"
+                    stars = repo.get("stargazers_count", 0)
+                    topics = ", ".join((repo.get("topics") or [])[:8])
+                    if not full_name or len(desc) < 20:
+                        continue
+                    if not primary_url:
+                        primary_url = html_url
+                        primary_name = full_name
+                    info = (
+                        f"Repository: {full_name} ({lang}, {stars} stars)\n"
+                        f"URL: {html_url}\n"
+                        f"Description: {desc}"
+                        + (f"\nTopics: {topics}" if topics else "")
+                    )
+                    sections.append((full_name[:90], info))
+
+                # Also try fetching raw README excerpt of the top repository if allowed
+                top_repo = repos[0]
+                full_n = top_repo.get("full_name")
+                default_branch = top_repo.get("default_branch") or "main"
+                if full_n:
+                    for readme_name in ("README.md", "readme.md"):
+                        raw_url = f"https://raw.githubusercontent.com/{full_n}/{default_branch}/{readme_name}"
+                        r_resp = client.get(raw_url, timeout=min(req_timeout, 3.5))
+                        if r_resp.status_code == 200 and len(r_resp.text) >= 120:
+                            clean_md = _clean_whitespace(r_resp.text[:3000])
+                            sections.append((f"{full_n} README Overview", clean_md[:2000]))
+                            break
+
+                if not sections:
+                    return None
+                return HarvestedDocument(
+                    url=primary_url or f"https://github.com/search?q={urllib.parse.quote_plus(query)}",
+                    title=f"GitHub Open-Source Reference: {primary_name or query[:60]}",
+                    source="github",
+                    topic=query,
+                    summary=sections[0][1][:550],
+                    sections=sections[:4],
                 )
         except Exception:
             return None
