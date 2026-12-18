@@ -61,6 +61,8 @@ class LiveCodeWatcher:
         self._pending_backend_digest: str | None = None
         self._stop_event = threading.Event()
         self._worker: threading.Thread | None = None
+        self._automatic_review_lock = threading.Lock()
+        self._last_automatic_review_at: float = 0.0
 
     # -------------------------------------------------------------------------
     # File Discovery & Content Hashing
@@ -194,6 +196,7 @@ class LiveCodeWatcher:
             if elapsed >= self.backend_debounce_sec:
                 ok, syntax_err = self._validate_python_files(back_changed)
                 if ok:
+                    self._run_automatic_review(back_changed)
                     self._backend_hashes = new_back
                     self._pending_backend_digest = None
                     self._pending_backend_change_since = None
@@ -211,6 +214,63 @@ class LiveCodeWatcher:
             self._pending_backend_change_since = None
 
         return {"actions": actions, "pending_syntax_warning": self.pending_syntax_warning}
+
+    def _run_automatic_review(self, changed_files: list[str]) -> None:
+        if os.environ.get("MERLINAI_AUTO_UPGRADE", "1").lower() not in {
+            "1",
+            "true",
+            "yes",
+            "on",
+        }:
+            return
+        if not self._automatic_review_lock.acquire(blocking=False):
+            return
+        try:
+            now = time.monotonic()
+            cooldown = float(os.environ.get("MERLINAI_AUTO_UPGRADE_COOLDOWN_SEC", "30"))
+            if now - self._last_automatic_review_at < cooldown:
+                return
+            excerpts: list[str] = []
+            remaining = 12000
+            for rel in changed_files:
+                path = self.root_dir / rel
+                if not path.is_file():
+                    continue
+                try:
+                    excerpt = path.read_text(encoding="utf-8", errors="replace")[:remaining]
+                except OSError:
+                    continue
+                excerpts.append(f"--- {rel} ---\n{excerpt}")
+                remaining -= len(excerpt)
+                if remaining <= 0:
+                    break
+
+            goal = (
+                "Automatically review the following recently changed MerlinAI backend code "
+                "and add or improve one safe, useful, hot-loaded Python skill. "
+                "Focus on reliability, diagnostics, error handling, or maintainability. "
+                "Do not reference protected immune-system files and do not claim changes "
+                "that are not implemented.\n\n"
+                + "\n\n".join(excerpts)
+            )
+            if self.self_improver is not None:
+                result = self.self_improver.synthesize_and_install_upgrade(goal)
+                msg = (
+                    "Automatic live code review completed "
+                    f"for {', '.join(changed_files)}: "
+                    f"{result.get('file', 'no file')}."
+                )
+                self.last_reload_event = msg
+                if self.memory is not None:
+                    self.memory.log_event("auto_upgrade", msg)
+            self._last_automatic_review_at = now
+        except Exception as exc:
+            msg = f"Automatic live code review stopped safely: {exc}"
+            self.last_reload_event = msg
+            if self.memory is not None:
+                self.memory.log_event("auto_upgrade", msg)
+        finally:
+            self._automatic_review_lock.release()
 
     def _validate_python_files(self, rel_paths: list[str]) -> tuple[bool, str | None]:
         for rel in rel_paths:

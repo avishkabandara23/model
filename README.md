@@ -1,4 +1,16 @@
 # MerlinAI — Local Self-Learning & Self-Healing GPU AI
+## Automatic live code review
+
+Core backend file changes trigger a bounded automatic review and the existing verified
+hot-loaded skill upgrade pipeline. This is enabled by default:
+
+```powershell
+$env:MERLINAI_AUTO_UPGRADE="1"
+$env:MERLINAI_AUTO_UPGRADE_COOLDOWN_SEC="30"
+```
+
+Set `MERLINAI_AUTO_UPGRADE=0` to disable it. Automatic reviews may create only
+hot-loaded skills; protected immune-system files are not rewritten automatically. — Local Self-Learning & Self-Healing GPU AI
 
 A **100% private, self-hosted conversational AI** engineered for an **NVIDIA GeForce GTX 1650 (4 GB VRAM)** laptop server — with **zero Gemini, ChatGPT, or cloud AI APIs**.
 
