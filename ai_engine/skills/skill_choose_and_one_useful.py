@@ -1,8 +1,8 @@
 import re
-import random
+import secrets
 
 SKILL_NAME = "choose_and_one_useful"
-SKILL_DESCRIPTION = "Chooses and returns one useful item from a list of items"
+SKILL_DESCRIPTION = "Chooses one useful item from a list of options"
 TRIGGERS = ["choose", "and", "one"]
 
 def run(user_message: str) -> str | None:
@@ -10,8 +10,21 @@ def run(user_message: str) -> str | None:
     if not any(t in low for t in TRIGGERS):
         return None
 
-    # Example list of items
-    items = ["apple", "banana", "cherry", "date", "elderberry"]
+    # Example list of useful items
+    useful_items = [
+        "a book",
+        "a pen",
+        "a calculator",
+        "a ruler",
+        "a notebook",
+        "a flashlight",
+        "a scarf",
+        "a hat",
+        "a jacket",
+        "a coat"
+    ]
 
-    chosen_item = random.choice(items)
-    return f"Chosen item: {chosen_item}"
+    # Choose a random item from the list
+    chosen_item = secrets.choice(useful_items)
+
+    return f"Chosen useful item: {chosen_item}"

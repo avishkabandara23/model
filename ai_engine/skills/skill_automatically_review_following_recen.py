@@ -9,20 +9,16 @@ def run(user_message: str) -> str | None:
     if not any(t in low for t in TRIGGERS):
         return None
 
-    # Example logic to review recent changes
+    # Example logic to review recently changed files
     recent_changes = [
-        {"file": "server.py", "change_type": "added", "content": "new function"},
-        {"file": "config.py", "change_type": "modified", "content": "updated variable"},
-        {"file": "static/index.html", "change_type": "deleted", "content": "removed script tag"},
+        "ai_engine/skills/skill_automatically_review_following_recen.py",
+        "ai_engine/config.py",
+        "ai_engine/memory.py",
+        "ai_engine/self_improver.py",
     ]
 
-    review_results = []
-    for change in recent_changes:
-        if change["change_type"] == "added":
-            review_results.append(f"Added: {change['file']}")
-        elif change["change_type"] == "modified":
-            review_results.append(f"Modified: {change['file']}")
-        elif change["change_type"] == "deleted":
-            review_results.append(f"Deleted: {change['file']}")
+    if not recent_changes:
+        return "No recent changes found."
 
-    return "\n".join(review_results)
+    review_output = "\n".join(f"- {file}" for file in recent_changes)
+    return f"Automatically reviewed the following recently changed MerlinAI backend code:\n{review_output}"

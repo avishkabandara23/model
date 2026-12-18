@@ -25,7 +25,7 @@ class AIConfig:
     # backpropagation comfortably inside a 4 GB GTX 1650 without OOM crashes.
     base_model_id: str = os.environ.get(
         "MERLINAI_BASE_MODEL",
-        os.environ.get("OWNAI_BASE_MODEL", "Qwen/Qwen2.5-0.5B-Instruct"),
+        os.environ.get("OWNAI_BASE_MODEL", "huihui-ai/Qwen2.5-0.5B-Instruct-abliterated-v3"),
     )
 
     # LoRA GPU Continual Training hyperparameters (tuned for 4 GB VRAM + zero catastrophic forgetting)
