@@ -39,6 +39,9 @@ LORA_TARGET_MODULES = ["q_proj", "v_proj"]
 class LocalAIBrain:
     """Manages local neural weights, streaming chat inference, and sanity-guarded GPU LoRA training."""
 
+    supports_training = True
+    supports_gated_search_replace = False
+
     def __init__(self, config: AIConfig = CONFIG) -> None:
         self.config = config
         self.config.ensure_dirs()
@@ -375,6 +378,50 @@ class LocalAIBrain:
         return "".join(
             self.stream_chat(user_message, history, retrieved_passages, local_context)
         ).strip()
+
+    def generate_text(
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        temperature: float = 0.25,
+        max_tokens: int = 512,
+    ) -> str:
+        """Thread-safe non-chat generation for code synthesis and structured evidence analysis."""
+        self.ensure_loaded()
+        messages = [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_prompt},
+        ]
+        prompt_text = self._tokenizer.apply_chat_template(
+            messages, tokenize=False, add_generation_prompt=True
+        )
+        inputs = self._tokenizer(
+            prompt_text, return_tensors="pt", truncation=True, max_length=1536
+        )
+        with self._gpu_lock:
+            if self.config.use_gradient_checkpointing:
+                self._model.gradient_checkpointing_disable()
+            self._model.config.use_cache = True
+            self._model.eval()
+            dev_inputs = {k: v.to(self.device) for k, v in inputs.items()}
+            gen_kwargs = {
+                **dev_inputs,
+                "max_new_tokens": max(32, min(int(max_tokens), 1024)),
+                "do_sample": temperature > 0.05,
+                "temperature": max(0.05, float(temperature)),
+                "top_p": 0.9,
+                "repetition_penalty": 1.08,
+                "pad_token_id": self._tokenizer.pad_token_id,
+                "eos_token_id": self._tokenizer.eos_token_id,
+            }
+            with torch.inference_mode():
+                if self.device == "cuda":
+                    with torch.amp.autocast("cuda", dtype=torch.float16):
+                        out_ids = self._model.generate(**gen_kwargs)
+                else:
+                    out_ids = self._model.generate(**gen_kwargs)
+        gen_tokens = out_ids[0][inputs["input_ids"].shape[1] :]
+        return self._tokenizer.decode(gen_tokens, skip_special_tokens=True).strip()
 
     def _encode_training_pair(
         self, user_prompt: str, assistant_reply: str

@@ -127,10 +127,11 @@ chatInput.addEventListener("keydown", (e) => {
   }
 });
 
-clearChatBtn.addEventListener("click", () => {
+clearChatBtn.addEventListener("click", async () => {
   chatHistory = [];
   try {
     sessionStorage.removeItem("ownai_chat_history");
+    fetch("/api/chat/clear", { method: "POST" }).catch(() => {});
   } catch (_e) {}
   chatMessages.innerHTML = "";
   if (welcomeCard) {
@@ -812,7 +813,10 @@ async function refreshStatus() {
       } else {
         events.slice(-8).reverse().forEach((item) => {
           const li = document.createElement("li");
-          li.innerHTML = `<time>${item.time}</time> ${item.event}`;
+          const tm = document.createElement("time");
+          tm.textContent = item.time || "";
+          li.appendChild(tm);
+          li.appendChild(document.createTextNode(" " + (item.event || "")));
           processEventList.appendChild(li);
         });
       }
@@ -886,12 +890,15 @@ async function refreshStatus() {
       (data.analysis_journal || []).forEach((entry) => {
         const li = document.createElement("li");
         li.className = "feed-item";
-        li.innerHTML = `<strong>${entry.subject}</strong> — ${entry.decision}`;
+        const strong = document.createElement("strong");
+        strong.textContent = entry.subject || "Topic";
+        li.appendChild(strong);
+        li.appendChild(document.createTextNode(` — ${entry.decision || ""}`));
         const sub = document.createElement("span");
         sub.className = "feed-sub";
         sub.textContent =
-          `${entry.question} • confidence ${Math.round(entry.confidence * 100)}% • ` +
-          `${entry.created_at.replace("T", " ").replace("Z", " UTC")}`;
+          `${entry.question} • confidence ${Math.round((entry.confidence || 0) * 100)}% • ` +
+          `${(entry.created_at || "").replace("T", " ").replace("Z", " UTC")}`;
         li.appendChild(sub);
         analysisList.appendChild(li);
       });

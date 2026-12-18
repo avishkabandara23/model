@@ -229,12 +229,15 @@ class WebHarvester:
             sections=sections,
         )
 
-    def _harvest_wikipedia(self, query: str, max_articles: int = 1) -> list[HarvestedDocument]:
+    def _harvest_wikipedia(
+        self, query: str, max_articles: int = 1, timeout_sec: float | None = None
+    ) -> list[HarvestedDocument]:
         api_url = "https://en.wikipedia.org/w/api.php"
         docs: list[HarvestedDocument] = []
+        req_timeout = timeout_sec if timeout_sec is not None else self.config.http_timeout_sec
         try:
             with httpx.Client(
-                headers=self._headers, timeout=self.config.http_timeout_sec
+                headers=self._headers, timeout=req_timeout
             ) as client:
                 search_resp = client.get(
                     api_url,

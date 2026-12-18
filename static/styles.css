@@ -159,6 +159,106 @@ body {
   box-shadow: 0 0 8px var(--warning);
 }
 
+/* Collapsible Live Process Bar (base styles so 'reset the UI' stays clean) */
+.model-process-panel {
+  flex: 0 0 auto;
+  margin: 10px 22px 0;
+  padding: 8px 13px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg-panel);
+}
+
+.process-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 12px;
+  cursor: pointer;
+  user-select: none;
+  list-style: none;
+}
+
+.process-heading::-webkit-details-marker {
+  display: none;
+}
+
+.process-heading > div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.process-indicator {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.process-updated {
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.process-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 7px;
+  margin-top: 9px;
+}
+
+.process-item {
+  min-width: 0;
+  padding: 6px 9px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-input);
+}
+
+.process-label {
+  display: block;
+  margin-bottom: 2px;
+  color: var(--text-muted);
+  font-size: 10px;
+  text-transform: uppercase;
+}
+
+.process-item strong {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11.5px;
+}
+
+.process-events {
+  margin-top: 7px;
+  max-height: 95px;
+  overflow-y: auto;
+  padding: 6px 9px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-input);
+}
+
+.process-event-list {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-top: 4px;
+  font-family: Consolas, "Courier New", monospace;
+  font-size: 10.5px;
+  color: var(--text-muted);
+}
+
+.process-event-list time {
+  color: var(--accent);
+  margin-right: 5px;
+}
+
 /* Messages */
 .chat-messages {
   flex: 1 1 0%;

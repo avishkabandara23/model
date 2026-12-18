@@ -220,6 +220,10 @@ class LocalDirectoryManager:
         files_indexed = 0
         samples_added = 0
 
+        # 0. Prune deleted local files from memory so removed skills/files never linger in search
+        valid_file_urls = {e.abs_path.as_uri() for e in entries}
+        self.memory.prune_missing_local_documents(valid_file_urls)
+
         # 1. Always index an accurate Workspace Identity & Directory Map document
         root_posix = self.default_root.as_posix()
         dirs_list = [Path(d).as_posix() for d in self.get_allowed_dirs()]

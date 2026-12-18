@@ -128,11 +128,12 @@ class AutoInternetLearner:
 
         known = [str(item) for item in parsed.get("known", [])]
         found = [str(item) for item in parsed.get("found", [])]
-        decision = str(parsed.get("decision", "")).strip()
-        rationale = (
-            "MerlinAI should conclude that Alcatel Mobile is a brand of mobile handsets owned by Finnish telecommunications company Nokia and used under license by Chinese electronics company TCL Technology. The brand originates with former French conglomerate Alcatel, which began building mobile phones from at least 1991."
-        )
-        confidence = 1.00
+        decision = str(parsed.get("decision", "")).strip() or f"Continue gathering verified sources on {topic}."
+        rationale = str(parsed.get("rationale", "")).strip() or f"Derived from {len(evidence)} stored evidence passage(s) on {topic}."
+        try:
+            confidence = max(0.0, min(1.0, float(parsed.get("confidence", 0.5))))
+        except (TypeError, ValueError):
+            confidence = 0.5
 
         entry_id = self.analysis_journal.record(
             subject=topic,
@@ -373,8 +374,8 @@ class AutoInternetLearner:
                     except (TypeError, ValueError):
                         analysis_every = 5
                     automatic_analysis = os.environ.get(
-                        "MERLINAI_AUTO_ANALYSIS", "1"
-                    ).lower() not in {"0", "false", "no", "off"}
+                        "MERLINAI_AUTO_ANALYSIS", "0"
+                    ).lower() in {"1", "true", "yes", "on"}
                     if (
                         automatic_analysis
                         and analysis_every > 0
@@ -385,8 +386,8 @@ class AutoInternetLearner:
                         try:
                             analysis = self._run_automatic_analysis(topic)
                             playground_enabled = os.environ.get(
-                                "MERLINAI_DECISION_PLAYGROUND", "1"
-                            ).lower() not in {"0", "false", "no", "off"}
+                                "MERLINAI_DECISION_PLAYGROUND", "0"
+                            ).lower() in {"1", "true", "yes", "on"}
                             if (
                                 playground_enabled
                                 and analysis
@@ -421,8 +422,8 @@ class AutoInternetLearner:
                     except (TypeError, ValueError):
                         skill_every = 5
                     auto_skills = os.environ.get(
-                        "MERLINAI_AUTO_SKILLS", "1"
-                    ).lower() not in {"0", "false", "no", "off"}
+                        "MERLINAI_AUTO_SKILLS", "0"
+                    ).lower() in {"1", "true", "yes", "on"}
                     if (
                         auto_skills
                         and skill_every > 0
@@ -459,8 +460,8 @@ class AutoInternetLearner:
                     except (TypeError, ValueError):
                         architecture_every = 20
                     architecture_enabled = os.environ.get(
-                        "MERLINAI_AUTO_ARCHITECTURE", "1"
-                    ).lower() not in {"0", "false", "no", "off"}
+                        "MERLINAI_AUTO_ARCHITECTURE", "0"
+                    ).lower() in {"1", "true", "yes", "on"}
                     if (
                         architecture_enabled
                         and architecture_every > 0
@@ -502,6 +503,6 @@ class AutoInternetLearner:
                         self._run_training_cycle(min_required=1)
                 self.current_activity = "Idle (waiting for new topics)"
 
-            wait_sec = min(float(self.config.crawl_interval_sec), 5.0)
+            wait_sec = max(5.0, float(self.config.crawl_interval_sec))
             self._wake_event.wait(timeout=wait_sec)
             self._wake_event.clear()

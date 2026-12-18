@@ -94,8 +94,11 @@ body {
 .process-heading {
   justify-content: space-between;
   gap: 12px;
-  margin-bottom: 9px;
   font-size: 12px;
+}
+
+.model-process-panel[open] .process-heading {
+  margin-bottom: 9px;
 }
 
 .process-heading > div {

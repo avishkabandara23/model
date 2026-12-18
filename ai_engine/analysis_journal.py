@@ -23,6 +23,8 @@ class AnalysisJournal:
     def _connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(str(self.db_path), timeout=30.0)
         conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA journal_mode=WAL;")
+        conn.execute("PRAGMA synchronous=NORMAL;")
         return conn
 
     def _init_schema(self) -> None:
@@ -77,14 +79,11 @@ class AnalysisJournal:
                     json.dumps(evidence, ensure_ascii=False),
                     decision,
                     rationale,
-                    max(0.0, min(1.0, confidence)),
+                    max(0.0, min(1.0, float(confidence))),
                     utc_now(),
                 ),
             )
-            cur.execute("SELECT MAX(id) FROM analysis_journal")
-            max_id = cur.fetchone()[0]
-            confidence = min(max(0.0, min(1.0, confidence)), 0.95)
-            return max_id + 1
+            return int(cur.lastrowid)
 
     def recent(self, limit: int = 20) -> list[dict[str, Any]]:
         with self._lock, self._connect() as conn:

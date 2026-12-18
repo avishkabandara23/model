@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import threading
+import uuid
 from collections import deque
 from datetime import datetime, timezone
 from pathlib import Path
@@ -16,10 +18,7 @@ def utc_now() -> str:
 
 
 class HumanStyleCognition:
-    """Software modeling of memory, curiosity, planning, and reflection.
-
-    This is a behavior/state layer, not a claim that the system is conscious.
-    """
+    """Software modeling of memory, curiosity, planning, and reflection."""
 
     def __init__(self, state_path: Path) -> None:
         self.state_path = state_path
@@ -32,75 +31,87 @@ class HumanStyleCognition:
     def load(self) -> None:
         try:
             data = json.loads(self.state_path.read_text(encoding="utf-8"))
-            self.episodes = deque(data.get("episodes", [])[-40:], maxlen=40)
+            raw_eps = data.get("episodes", [])[-40:]
+            clean_eps = [
+                ep
+                for ep in raw_eps
+                if isinstance(ep, dict)
+                and not self._looks_corrupted(str(ep.get("assistant", "")))
+            ]
+            self.episodes = deque(clean_eps, maxlen=40)
             self.goals = deque(data.get("goals", [])[-12:], maxlen=12)
             self.reflections = deque(data.get("reflections", [])[-12:], maxlen=12)
         except (OSError, json.JSONDecodeError):
             pass
 
+    @staticmethod
+    def _looks_corrupted(text: str) -> bool:
+        low = text.lower()
+        if "trigger words: need, upgrade, the" in low:
+            return True
+        if text.count("|") >= 10 or text.count("### Skill Name:") >= 2:
+            return True
+        if text.count('"') >= 12:
+            return True
+        return False
+
     def save(self) -> None:
-        self.state_path.parent.mkdir(parents=True, exist_ok=True)
-        data = {
-            "episodes": list(self.episodes),
-            "goals": list(self.goals),
-            "reflections": list(self.reflections),
-            "updated_at": utc_now(),
-        }
-        tmp = self.state_path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-        tmp.replace(self.state_path)
+        try:
+            self.state_path.parent.mkdir(parents=True, exist_ok=True)
+            data = {
+                "episodes": list(self.episodes),
+                "goals": list(self.goals),
+                "reflections": list(self.reflections),
+                "updated_at": utc_now(),
+            }
+            tmp = self.state_path.with_name(f"{self.state_path.name}.{uuid.uuid4().hex[:8]}.tmp")
+            tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+            os.replace(tmp, self.state_path)
+        except OSError:
+            pass
+
+    def clear(self) -> None:
+        with self._lock:
+            self.episodes.clear()
+            self.goals.clear()
+            self.reflections.clear()
+            self.save()
 
     def prepare(self, user_message: str) -> str:
         with self._lock:
-            message = " ".join(user_message.split())[:500]
+            message = " ".join(user_message.split())[:300]
             question_words = re.findall(r"[a-zA-Z][a-zA-Z-]{3,}", message)
             if "?" in message or any(
-                word.lower() in {"learn", "discover", "why", "how", "what"} 
+                word.lower() in {"learn", "discover", "why", "how", "what"}
                 for word in question_words
             ):
-                curiosity = f"Curious follow-up: clarify or explore '{message[:120]}'."
+                curiosity = f"Answer '{message[:90]}' directly and clearly."
                 if curiosity not in self.goals:
                     self.goals.append(curiosity)
-
-            recent = list(self.episodes)[-6:]
-            memory_lines = [
-                f"- {item['user'][:160]} -> {item['assistant'][:160]}"
-                for item in recent
-            ]
-            goal_lines = [f"- {goal}" for goal in list(self.goals)[-5:]]
-            reflection_lines = [f"- {item}" for item in list(self.reflections)[-3:]]
-            self.save()
+            reflection_lines = [f"- {item}" for item in list(self.reflections)[-2:]]
 
         sections = [
-            "Human-style cognitive behavior:",
-            "- Maintain continuity through remembered recent exchanges.",
-            "- Use curiosity to identify useful follow-up questions.",
-            "- Form a short internal plan before answering.",
-            "- Reflect on whether the answer is clear and useful.",
+            "Response guidance: Answer the user's current question directly, accurately, and concisely.",
         ]
-        if memory_lines:
-            sections.append("Recent interaction memory:\n" + "\n".join(memory_lines))
-        if goal_lines:
-            sections.append("Current curiosity/planning goals:\n" + "\n".join(goal_lines))
         if reflection_lines:
-            sections.append("Recent reflections:\n" + "\n".join(reflection_lines))
+            sections.append("Recent reflection:\n" + "\n".join(reflection_lines))
         return "\n".join(sections)
 
     def record_exchange(self, user_message: str, assistant_reply: str) -> None:
+        if self._looks_corrupted(assistant_reply):
+            return
         with self._lock:
             self.episodes.append(
                 {
-                    "user": " ".join(user_message.split())[:500],
-                    "assistant": " ".join(assistant_reply.split())[:500],
+                    "user": " ".join(user_message.split())[:400],
+                    "assistant": " ".join(assistant_reply.split())[:400],
                     "time": utc_now(),
                 }
             )
             if len(assistant_reply) < 20:
-                reflection = "The prior answer was brief; consider whether it needs more useful detail."
-            elif "?" in assistant_reply:
-                reflection = "The prior answer raised a question; check whether follow-up context is needed."
+                reflection = "Keep answers helpful and complete."
             else:
-                reflection = "The prior answer was complete; prefer concise continuity in the next response."
+                reflection = "Maintain clear, factual, and concise explanations."
             self.reflections.append(reflection)
             self.save()
 

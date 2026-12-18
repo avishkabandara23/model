@@ -386,7 +386,7 @@ async def api_self_heal() -> dict[str, Any]:
 async def api_self_upgrade(req: SelfUpgradeRequest) -> dict[str, Any]:
     try:
         return await asyncio.to_thread(
-            self_improver.synthesize_and_install_upgrade, req.goal
+            codebase_agent.run_upgrade_goal, req.goal
         )
     except Exception as exc:
         self_improver.record_incident(
@@ -396,6 +396,12 @@ async def api_self_upgrade(req: SelfUpgradeRequest) -> dict[str, Any]:
             auto_heal=False,
         )
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/chat/clear")
+async def api_chat_clear() -> dict[str, Any]:
+    human_cognition.clear()
+    return {"cleared": True}
 
 
 @app.get("/api/self/file")
@@ -477,22 +483,45 @@ def _prepare_context_and_curiosity(
     else:
         passages = raw_passages
 
-    for p in passages:
-        sources.append({"title": p["title"], "section": p["section"], "url": p["url"]})
-
     queued_topic: str | None = None
     if auto_discover and not local_ctx and len(passages) < 2:
         candidate = memory.extract_curiosity_topic(user_msg)
         if candidate:
-            added = memory.enqueue_topics([candidate], priority=25)
-            if added > 0:
-                queued_topic = candidate
-                memory.log_event(
-                    "curiosity",
-                    f"Queued '{candidate}' from chat to learn from the internet.",
-                )
-                if learner.enabled:
-                    learner.trigger_wake()
+            # If we have 0 matching passages right now, attempt a fast on-the-spot Wikipedia lookup
+            # so definition questions like "What is Microsoft?" get real facts on the first ask!
+            if len(passages) == 0 and os.environ.get("MERLINAI_SANDBOX") != "1":
+                try:
+                    quick_docs = harvester._harvest_wikipedia(
+                        candidate, max_articles=1, timeout_sec=3.5
+                    )
+                    for qdoc in quick_docs:
+                        memory.store_document_and_passages(
+                            url=qdoc.url,
+                            title=qdoc.title,
+                            source=qdoc.source,
+                            topic=qdoc.topic,
+                            summary=qdoc.summary,
+                            sections=qdoc.sections,
+                        )
+                    if quick_docs:
+                        passages = memory.search_passages(user_msg, top_k=CONFIG.rag_top_k)
+                except Exception:
+                    pass
+
+            if len(passages) < 2:
+                added = memory.enqueue_topics([candidate], priority=25)
+                if added > 0:
+                    queued_topic = candidate
+                    memory.log_event(
+                        "curiosity",
+                        f"Queued '{candidate}' from chat to learn from the internet.",
+                    )
+                    if learner.enabled:
+                        learner.trigger_wake()
+
+    for p in passages:
+        sources.append({"title": p["title"], "section": p["section"], "url": p["url"]})
+
     return local_ctx, passages, sources, queued_topic, media_tags
 
 

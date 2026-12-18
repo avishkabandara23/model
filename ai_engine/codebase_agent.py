@@ -502,7 +502,7 @@ class CodebaseAgent:
 
         if (
             self.self_improver.brain is not None
-            and hasattr(self.self_improver.brain, "generate_text")
+            and getattr(self.self_improver.brain, "supports_gated_search_replace", False)
         ):
             try:
                 res = self.gated_rewriter.rewrite(rel_path, instruction)

@@ -42,10 +42,11 @@ class ControlPlane:
         self.completed: int = 0
         self.failed: int = 0
         self.last_event: str = "Control plane stopped"
+        self.min_workers = min_workers
         self.current_tasks: dict[str, str] = {}
         self.recent_events: deque[dict[str, str]] = deque(maxlen=30)
         self.rewriter = GatedRewriter(self_improver, self.root_dir)
-        self.ensure_workers(min_workers)
+        self._stop_event.set()
 
     def _record_event(self, event: str) -> None:
         self.recent_events.append({"time": time.strftime("%H:%M:%S"), "event": event})
@@ -94,8 +95,16 @@ class ControlPlane:
 
     def stop(self) -> None:
         self._stop_event.set()
-        for _ in range(len(self.workers)):
+        with self._lock:
+            threads = list(self.workers.values())
+        for _ in threads:
             self.tasks.put(("stop", {}))
+        for t in threads:
+            if t.is_alive():
+                t.join(timeout=1.5)
+        with self._lock:
+            self.workers.clear()
+            self.worker_alive.clear()
         self.last_event = "Control plane stopped"
 
     def submit(self, kind: str, payload: dict[str, Any] | None = None) -> str:

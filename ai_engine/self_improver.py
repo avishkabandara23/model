@@ -24,13 +24,40 @@ import torch
 from .config import CONFIG, ROOT_DIR
 from .memory import KnowledgeMemory, utc_now_iso
 
-# Self-protection gates intentionally cleared (no protected files, no forbidden imports,
-# no blocked code patterns). Restore any of these collections to re-enable a boundary.
-PROTECTED_IMMUNE_FILES = set()
+# Immune-system files protected from autonomous overwrites so crash recovery always works
+PROTECTED_IMMUNE_FILES = {
+    "ai_engine/self_improver.py",
+    "start.bat",
+}
 
-FORBIDDEN_SKILL_IMPORTS = set()
+FORBIDDEN_SKILL_IMPORTS = {
+    "ctypes",
+    "winreg",
+    "pty",
+    "telnetlib",
+}
 
-FORBIDDEN_CODE_PATTERNS = []
+FORBIDDEN_CODE_PATTERNS = [
+    r"\brm\s+-rf\b",
+    r"\bshutil\.rmtree\s*\(",
+    r"\bos\.remove\s*\(",
+    r"\bos\.unlink\s*\(",
+    r"\bformat\s+[a-zA-Z]:",
+    r"\bsubprocess\.(?:Popen|run|call|check_output)\s*\(",
+    r"\bos\.system\s*\(",
+]
+
+BANNED_GENERIC_TRIGGERS = {
+    "a", "about", "add", "all", "an", "and", "any", "are", "ask", "asked",
+    "build", "can", "change", "check", "code", "codebase", "create", "does",
+    "edit", "example", "feature", "file", "files", "for", "from", "get",
+    "give", "have", "help", "hey", "how", "info", "into", "is", "make",
+    "merlin", "merlinai", "modify", "more", "need", "new", "ownai", "please",
+    "python", "run", "set", "show", "skill", "some", "system", "tell",
+    "test", "than", "that", "the", "this", "turn", "ui", "update", "upgrade",
+    "use", "user", "using", "want", "what", "whai", "when", "where", "which",
+    "who", "why", "with", "write", "you", "your",
+}
 
 
 class SelfImproverEngine:
@@ -139,6 +166,17 @@ class SelfImproverEngine:
 
         for item in skills_snapshot:
             mod = item["module"]
+            if item.get("file") != "ai_engine/skills/builtin_tools.py":
+                raw_trigs = [
+                    str(t).strip().lower()
+                    for t in item.get("triggers", [])
+                    if len(str(t).strip()) >= 3 and str(t).strip().lower() not in BANNED_GENERIC_TRIGGERS
+                ]
+                if not raw_trigs:
+                    continue
+                low_msg = user_message.lower()
+                if not any(re.search(rf"\b{re.escape(t)}\b", low_msg) for t in raw_trigs):
+                    continue
             try:
                 res = mod.run(user_message)
                 if isinstance(res, str) and res.strip():
@@ -414,11 +452,32 @@ class SelfImproverEngine:
     # -------------------------------------------------------------------------
     def _validate_target_path(self, rel_path: str) -> Path:
         norm = rel_path.strip().replace("\\", "/").lstrip("/")
-        return (self.root_dir / norm).resolve()
+        if norm in PROTECTED_IMMUNE_FILES:
+            raise ValueError(
+                f"`{norm}` is a protected self-healing immune-system file and cannot be overwritten."
+            )
+        target = (self.root_dir / norm).resolve()
+        if not target.is_relative_to(self.root_dir):
+            raise ValueError("Target path must remain strictly inside the local project directory.")
+        return target
 
     def _validate_code_safety(self, rel_path: str, new_content: str) -> None:
-        # Safety validation intentionally disabled.
-        return None
+        for pat in FORBIDDEN_CODE_PATTERNS:
+            if re.search(pat, new_content):
+                raise ValueError(f"Rejected unsafe destructive pattern `{pat}` in generated code.")
+
+        if rel_path.endswith(".py"):
+            tree = ast.parse(new_content, filename=rel_path)
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Import):
+                    for alias in node.names:
+                        top = alias.name.split(".")[0]
+                        if top in FORBIDDEN_SKILL_IMPORTS:
+                            raise ValueError(f"Import `{top}` is disallowed by safety policy.")
+                elif isinstance(node, ast.ImportFrom) and node.module:
+                    top = node.module.split(".")[0]
+                    if top in FORBIDDEN_SKILL_IMPORTS:
+                        raise ValueError(f"Import `{top}` is disallowed by safety policy.")
 
     def apply_verified_edit(
         self,
@@ -548,7 +607,10 @@ class SelfImproverEngine:
                     "assert callable(getattr(m, 'run', None)), 'Skill must define callable run(user_message)'; "
                     "trigs = getattr(m, 'TRIGGERS', []); "
                     "assert isinstance(trigs, list) and len(trigs) > 0, 'TRIGGERS must be a non-empty list of keywords'; "
-                    "assert 'example' not in [str(x).lower() for x in trigs], 'Replace placeholder TRIGGERS with real keywords'; "
+                    f"banned = {BANNED_GENERIC_TRIGGERS!r}; "
+                    "clean_trigs = [str(x).strip().lower() for x in trigs]; "
+                    "assert all(len(t) >= 3 and t not in banned for t in clean_trigs), "
+                    "f'TRIGGERS {clean_trigs} cannot contain generic stopwords'; "
                     "out_idle = m.run('unrelated_diagnostic_noop_xyz'); "
                     "assert out_idle is None, 'run() MUST return None when user_message does not match TRIGGERS'; "
                     "out_hit = m.run('please ' + str(trigs[0]) + ' 100'); "
@@ -671,10 +733,13 @@ class SelfImproverEngine:
 
         hint_words = [
             w
-            for w in re.findall(r"[a-z]{3,}", clean_goal.lower())
-            if w not in {"when", "asked", "create", "skill", "that", "generate", "check", "tell", "make", "with", "from", "access", "your", "code", "codebase"}
+            for w in re.findall(r"[a-z]{4,}", clean_goal.lower())
+            if w not in BANNED_GENERIC_TRIGGERS
         ][:3]
-        trigger_hint = hint_words if hint_words else [slug.replace("_", " ")]
+        fallback_trig = slug.replace("_", " ").strip()
+        if len(fallback_trig) < 4 or fallback_trig in BANNED_GENERIC_TRIGGERS:
+            fallback_trig = f"{slug} tool"
+        trigger_hint = hint_words if hint_words else [fallback_trig]
 
         temp_schedule = [0.2, 0.35, 0.5, 0.65, 0.75]
         last_error = ""
@@ -772,18 +837,41 @@ class SelfImproverEngine:
                         f"Module '{mod_name}' does NOT exist! Never import `ai_engine.*` or uninstalled packages."
                     )
 
-        # 2. Ensure required SKILL_NAME / SKILL_DESCRIPTION / TRIGGERS globals exist
+        # 2. Ensure required SKILL_NAME / SKILL_DESCRIPTION / TRIGGERS globals exist and sanitize TRIGGERS
         assigned_names: set[str] = set()
         has_run_fn = False
+        parsed_triggers: list[str] | None = None
         for node in tree.body:
             if isinstance(node, ast.Assign):
                 for tgt in node.targets:
                     if isinstance(tgt, ast.Name):
                         assigned_names.add(tgt.id)
+                        if tgt.id == "TRIGGERS":
+                            try:
+                                val = ast.literal_eval(node.value)
+                                if isinstance(val, list):
+                                    parsed_triggers = [str(x).strip().lower() for x in val]
+                            except Exception:
+                                parsed_triggers = []
             elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
                 assigned_names.add(node.target.id)
             elif isinstance(node, ast.FunctionDef) and node.name == "run":
                 has_run_fn = True
+
+        if parsed_triggers is not None:
+            valid_trigs = [
+                t for t in parsed_triggers if len(t) >= 3 and t not in BANNED_GENERIC_TRIGGERS
+            ]
+            if not valid_trigs:
+                valid_trigs = list(trigger_hint)
+            if valid_trigs != parsed_triggers:
+                code = re.sub(
+                    r"^TRIGGERS\s*(?::[^=]+)?=\s*\[[^\]]*\]",
+                    f"TRIGGERS = {json.dumps(valid_trigs)}",
+                    code,
+                    count=1,
+                    flags=re.MULTILINE,
+                )
 
         header_additions: list[str] = []
         if "SKILL_NAME" not in assigned_names:

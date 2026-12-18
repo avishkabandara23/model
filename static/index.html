@@ -28,14 +28,14 @@
         </div>
       </header>
 
-      <section id="modelProcessPanel" class="model-process-panel" aria-live="polite">
-        <div class="process-heading">
+      <details id="modelProcessPanel" class="model-process-panel" aria-live="polite">
+        <summary class="process-heading">
           <div>
             <span class="process-indicator" aria-hidden="true"></span>
             <strong>Live model process</strong>
           </div>
           <span id="processUpdatedAt" class="process-updated">Waiting for status...</span>
-        </div>
+        </summary>
         <div class="process-grid">
           <div class="process-item process-item-wide">
             <span class="process-label">Learner</span>
@@ -72,7 +72,7 @@
             <li>Waiting for model activity...</li>
           </ul>
         </div>
-      </section>
+      </details>
 
       <section id="chatMessages" class="chat-messages">
         <div class="welcome-card" id="welcomeCard">

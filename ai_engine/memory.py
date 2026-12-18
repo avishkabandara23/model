@@ -12,17 +12,17 @@ from pathlib import Path
 from typing import Any
 
 STOPWORDS = {
-    "a", "about", "afternoon", "an", "and", "any", "are", "as", "at", "awesome",
+    "a", "about", "abotu", "afternoon", "an", "and", "any", "are", "as", "at", "awesome",
     "be", "but", "by", "bye", "can", "cool", "could", "day", "did", "do", "does",
-    "doing", "evening", "explain", "fine", "for", "from", "give", "going", "good",
+    "doing", "evening", "explain", "explian", "fine", "for", "from", "give", "going", "good",
     "goodbye", "great", "greetings", "had", "has", "have", "hello", "help", "hey",
-    "hi", "how", "howdy", "i", "if", "in", "into", "is", "it", "its", "know",
+    "hi", "how", "howdy", "hwo", "i", "if", "in", "into", "is", "it", "its", "know",
     "like", "me", "merlin", "merlinai", "more", "morning", "my", "name", "nice", "night", "of", "ok",
     "okay", "on", "or", "please", "say", "should", "so", "some", "sup", "tell",
     "than", "thank", "thanks", "that", "the", "their", "them", "then", "there",
-    "these", "they", "this", "to", "today", "up", "us", "was", "we", "well",
-    "were", "what", "whats", "when", "where", "which", "who", "why", "will",
-    "with", "would", "yo", "you", "your",
+    "these", "they", "this", "to", "today", "up", "us", "waht", "was", "wat", "we", "well",
+    "were", "whai", "what", "whats", "when", "where", "which", "wich", "who", "whos", "why", "will",
+    "with", "wht", "would", "yo", "you", "your",
 }
 
 CASUAL_PATTERNS = re.compile(
@@ -482,8 +482,23 @@ class KnowledgeMemory:
                 ),
             )
 
+    def prune_missing_local_documents(self, valid_urls: set[str]) -> int:
+        """Delete stale local_file documents (and cascading FTS5 passages + samples) when files are removed."""
+        removed = 0
+        with self._write_lock, self._connect() as conn:
+            rows = conn.execute(
+                "SELECT id, url FROM documents WHERE source = 'local_file'"
+            ).fetchall()
+            stale_ids = [int(r["id"]) for r in rows if str(r["url"]) not in valid_urls]
+            if stale_ids:
+                ph = ",".join("?" for _ in stale_ids)
+                conn.execute(f"DELETE FROM training_samples WHERE doc_id IN ({ph})", stale_ids)
+                conn.execute(f"DELETE FROM documents WHERE id IN ({ph})", stale_ids)
+                removed = len(stale_ids)
+        return removed
+
     def search_passages(self, query: str, top_k: int = 3) -> list[dict[str, Any]]:
-        """BM25 full-text retrieval over learned passages; skips casual greetings and weak matches."""
+        """BM25 full-text retrieval over learned web/taught passages; skips greetings, code files, and tangential noise."""
         if is_casual_conversation(query):
             return []
 
@@ -509,26 +524,49 @@ class KnowledgeMemory:
                     p.section,
                     p.content,
                     p.url,
-                    bm25(passages_fts, 3.0, 2.0, 1.0) AS score
+                    d.source,
+                    d.topic,
+                    bm25(passages_fts, 4.0, 2.0, 1.0) AS score
                 FROM passages_fts
                 JOIN passages p ON p.id = passages_fts.rowid
+                JOIN documents d ON d.id = p.doc_id
                 WHERE passages_fts MATCH ?
+                  AND d.source NOT IN ('local_file', 'local_dir')
                 ORDER BY score ASC
                 LIMIT ?
                 """,
-                (fts_query, top_k),
+                (fts_query, max(top_k * 4, 12)),
             ).fetchall()
-            # In SQLite FTS5, more negative bm25 score = stronger match. Filter weak noise (> -1.1).
-            return [dict(r) for r in rows if float(r["score"]) <= -1.1]
+
+        strong_title_hits: list[dict[str, Any]] = []
+        other_hits: list[dict[str, Any]] = []
+        for r in rows:
+            sc = float(r["score"])
+            if sc > -1.2:
+                continue
+            item = dict(r)
+            title_low = f"{item['title']} {item.get('topic', '')}".lower()
+            content_low = str(item["content"]).lower()
+            has_title_kw = any(kw in title_low for kw in unique_kw)
+            if has_title_kw:
+                strong_title_hits.append(item)
+            else:
+                # Avoid single-word tangential mentions (e.g. "Microsoft 365 outage" inside a wind-turbine article)
+                kw_mentions = sum(content_low.count(kw) for kw in unique_kw)
+                if kw_mentions >= 2 and sc <= -3.0:
+                    other_hits.append(item)
+
+        combined = strong_title_hits + other_hits
+        return combined[:top_k]
 
     def extract_curiosity_topic(self, user_message: str) -> str | None:
-        """Detect genuine knowledge topics from user queries (never casual greetings)."""
+        """Detect genuine knowledge topics from user queries (tolerant to typos like 'whai is...')."""
         if is_casual_conversation(user_message):
             return None
 
         cleaned = re.sub(r"[^\w\s\-+#.]", " ", user_message).strip()
         patterns = [
-            r"(?:what is|what are|who is|who was|tell me about|explain|learn about|search about|how does|how do)\s+(.+)",
+            r"(?:(?:what|whai|waht|wht|wat)\s+(?:is|are)|who\s+(?:is|was)|tell\s+me\s+about|(?:explain|explian)|learn\s+about|search\s+about|(?:how|hwo)\s+(?:does|do))\s+(.+)",
         ]
         for pat in patterns:
             m = re.search(pat, cleaned, flags=re.IGNORECASE)

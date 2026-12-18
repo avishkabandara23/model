@@ -28,17 +28,28 @@ CODE_MODEL = os.environ.get("MERLINAI_OLLAMA_CODE_MODEL", "qwen2.5-coder:3b")
 NUM_CTX = int(os.environ.get("MERLINAI_OLLAMA_CTX", "6144"))
 
 
-def ollama_available(timeout: float = 1.5) -> bool:
+def _fetch_ollama_models(timeout: float = 1.5) -> set[str] | None:
     try:
-        return httpx.get(f"{OLLAMA_URL}/api/tags", timeout=timeout).status_code == 200
+        resp = httpx.get(f"{OLLAMA_URL}/api/tags", timeout=timeout)
+        if resp.status_code != 200:
+            return None
+        return {m.get("name", "") for m in resp.json().get("models", [])}
     except Exception:
+        return None
+
+
+def ollama_available(timeout: float = 1.5) -> bool:
+    installed = _fetch_ollama_models(timeout=timeout)
+    if installed is None:
         return False
+    return CHAT_MODEL in installed or f"{CHAT_MODEL}:latest" in installed
 
 
 class OllamaBrain(LocalAIBrain):
     """Drop-in replacement for LocalAIBrain that streams from a local Ollama server."""
 
     supports_training = False
+    supports_gated_search_replace = True
 
     def __init__(self, config: AIConfig = CONFIG) -> None:
         super().__init__(config)
@@ -67,15 +78,14 @@ class OllamaBrain(LocalAIBrain):
                 raise RuntimeError(
                     f"Ollama is not reachable at {OLLAMA_URL}. Install/start Ollama, or set MERLINAI_BACKEND=local."
                 ) from exc
-            missing = [m for m in {self.chat_model, self.code_model} if not self._has_model(m, installed)]
-            if missing:
+            if not self._has_model(self.chat_model, installed):
                 self.status_text = "Ollama model missing"
                 raise RuntimeError(
-                    "Ollama model(s) not downloaded: "
-                    + ", ".join(missing)
-                    + ". Run: "
-                    + " && ".join(f"ollama pull {m}" for m in missing)
+                    f"Ollama chat model `{self.chat_model}` is not downloaded. Run: ollama pull {self.chat_model}"
                 )
+            if not self._has_model(self.code_model, installed):
+                # Fall back cleanly to chat_model if separate coder model isn't pulled
+                self.code_model = self.chat_model
             self.is_loaded = True
             self.status_text = f"Ready ({self.chat_model} via Ollama)"
 

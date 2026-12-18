@@ -216,7 +216,7 @@ class LiveCodeWatcher:
         return {"actions": actions, "pending_syntax_warning": self.pending_syntax_warning}
 
     def _run_automatic_review(self, changed_files: list[str]) -> None:
-        if os.environ.get("MERLINAI_AUTO_UPGRADE", "1").lower() not in {
+        if os.environ.get("MERLINAI_AUTO_UPGRADE", "0").lower() not in {
             "1",
             "true",
             "yes",
