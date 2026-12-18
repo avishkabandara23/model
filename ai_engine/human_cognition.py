@@ -77,8 +77,6 @@ class HumanStyleCognition:
             "- Use curiosity to identify useful follow-up questions.",
             "- Form a short internal plan before answering.",
             "- Reflect on whether the answer is clear and useful.",
-            "- Do not claim consciousness, feelings, or hidden inner experience.",
-            "- Do not expose hidden chain-of-thought; provide a brief answer summary only.",
         ]
         if memory_lines:
             sections.append("Recent interaction memory:\n" + "\n".join(memory_lines))

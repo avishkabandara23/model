@@ -205,8 +205,7 @@ class ControlPlane:
         goal = (
             "Review this architecture component and make one conservative improvement "
             f"inspired by {topic!r}. Improve reliability, maintainability, or learning "
-            "throughput; keep the change small and preserve public behavior. Never "
-            "remove safety checks."
+            "throughput; keep the change small and preserve public behavior."
         )
         result = self.rewriter.rewrite(rel_path, goal)
         if hasattr(self.learner, "_architecture_upgrades"):

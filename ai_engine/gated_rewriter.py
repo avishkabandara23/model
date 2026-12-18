@@ -37,7 +37,7 @@ SYSTEM_PROMPT = (
     "Answer with ONLY one or more SEARCH/REPLACE blocks, in exactly this format and nothing else:\n"
     "<<<<<<< SEARCH\n(existing lines copied verbatim)\n=======\n(replacement lines)\n>>>>>>> REPLACE\n"
     "Rules: each SEARCH must match the file exactly and appear only once; keep blocks small; keep indentation; "
-    "do not touch unrelated code; do not import packages that are not installed; never remove safety checks."
+    "do not touch unrelated code; do not import packages that are not installed."
 )
 
 

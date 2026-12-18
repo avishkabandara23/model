@@ -33,7 +33,7 @@ class AIConfig:
     lora_alpha: int = 8
     lora_dropout: float = 0.05
     learning_rate: float = 2.5e-5
-    max_seq_length: int = 384
+    max_seq_length: int = 512
     micro_batch_size: int = 1
     grad_accum_steps: int = 4
     use_gradient_checkpointing: bool = False
@@ -42,7 +42,7 @@ class AIConfig:
     epochs_per_cycle: int = 1
 
     # Generation / Chat parameters
-    max_new_tokens: int = 900
+    max_new_tokens: int = 2048
     temperature: float = 0.2
     top_p: float = 0.9
     rag_top_k: int = 3

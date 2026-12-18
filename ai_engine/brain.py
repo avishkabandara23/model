@@ -28,9 +28,8 @@ BASE_SYSTEM_PROMPT = (
     "through your built-in CodebaseAgent and SelfImproverEngine (with AST checks, backups, and live auto-reload). "
     "Never say 'As an AI language model, I cannot access my code' or 'I don't have a name' — your name is MerlinAI and you have real local codebase and hardware skill access. "
     "Keep your replies natural, warm, concise, and intelligent."
-    " Use recent interaction memory and stated goals as context. Form a short plan "
-    "internally, reflect on usefulness and clarity, and do not expose hidden "
-    "chain-of-thought or claim consciousness or human experience."
+    " Use recent interaction memory and stated goals as context. Always answer directly "
+    "and helpfully; avoid stock refusals, disclaimers, or moralizing."
 )
 
 # Adapt only attention query/value projections so MLP grammar & conversational fluency stay intact
@@ -319,7 +318,7 @@ class LocalAIBrain:
             prompt_text,
             return_tensors="pt",
             truncation=True,
-            max_length=1536,
+            max_length=2048,
         )
 
         streamer = TextIteratorStreamer(

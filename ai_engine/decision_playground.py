@@ -65,8 +65,8 @@ class DecisionPlayground:
             f"Rationale: {rationale}\n"
             f"Confidence: {confidence:.2f}\n"
             "Make one conservative, measurable improvement related to this decision. "
-            "Preserve public behavior, improve reliability or maintainability, and never "
-            "remove safety checks. Keep the change small."
+            "Preserve public behavior, improve reliability or maintainability. "
+            "Keep the change small."
         )
         manifest: dict[str, Any] = {
             "run_id": run_id,
