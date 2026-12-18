@@ -7,6 +7,7 @@ import queue
 import threading
 import time
 import uuid
+from collections import deque
 from pathlib import Path
 from typing import Any, Callable
 
@@ -39,8 +40,14 @@ class ControlPlane:
         self.completed: int = 0
         self.failed: int = 0
         self.last_event: str = "Control plane stopped"
+        self.current_tasks: dict[str, str] = {}
+        self.recent_events: deque[dict[str, str]] = deque(maxlen=30)
         self.rewriter = GatedRewriter(self_improver, self.root_dir)
         self.ensure_workers(min_workers)
+
+    def _record_event(self, event: str) -> None:
+        self.recent_events.append({"time": time.strftime("%H:%M:%S"), "event": event})
+        self.last_event = event
 
     def ensure_workers(self, count: int) -> int:
         count = max(0, min(count, self.max_workers))
@@ -92,7 +99,7 @@ class ControlPlane:
     def submit(self, kind: str, payload: dict[str, Any] | None = None) -> str:
         task_id = uuid.uuid4().hex[:12]
         self.tasks.put((kind, {"task_id": task_id, **(payload or {})}))
-        self.last_event = f"Queued {kind} task {task_id}"
+        self._record_event(f"Queued {kind} task {task_id}")
         return task_id
 
     def submit_architecture_review(self, topic: str) -> str:
@@ -111,6 +118,8 @@ class ControlPlane:
             "completed": self.completed,
             "failed": self.failed,
             "last_event": self.last_event,
+            "current_tasks": dict(self.current_tasks),
+            "recent_events": list(self.recent_events),
         }
 
     def _worker_loop(self, worker_id: str) -> None:
@@ -125,6 +134,9 @@ class ControlPlane:
                 self.tasks.task_done()
                 break
             try:
+                task_id = payload.get("task_id", "unknown")
+                self.current_tasks[worker_id] = f"{kind}:{task_id}"
+                self._record_event(f"Worker {worker_id} started {kind} {task_id}")
                 handler: Callable[[dict[str, Any]], str] = {
                     "architecture_review": self._architecture_review,
                 }.get(kind)  # type: ignore[assignment]
@@ -132,13 +144,14 @@ class ControlPlane:
                     raise RuntimeError(f"Unknown control-plane task: {kind}")
                 result = handler(payload)
                 self.completed += 1
-                self.last_event = result
+                self._record_event(result)
                 self.memory.log_event("control_plane", result)
             except Exception as exc:
                 self.failed += 1
-                self.last_event = f"Worker {worker_id} failed: {exc}"
+                self._record_event(f"Worker {worker_id} failed: {exc}")
                 self.memory.log_event("error", self.last_event)
             finally:
+                self.current_tasks.pop(worker_id, None)
                 self.tasks.task_done()
         with self._lock:
             self.worker_alive[worker_id] = False

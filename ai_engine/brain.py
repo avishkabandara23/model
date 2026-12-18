@@ -18,6 +18,7 @@ from peft import LoraConfig, PeftModel, TaskType, get_peft_model
 from transformers import AutoModelForCausalLM, AutoTokenizer, TextIteratorStreamer
 
 from .config import AIConfig, CONFIG, ROOT_DIR
+from .human_cognition import human_cognition
 from .memory import utc_now_iso
 
 BASE_SYSTEM_PROMPT = (
@@ -27,6 +28,9 @@ BASE_SYSTEM_PROMPT = (
     "through your built-in CodebaseAgent and SelfImproverEngine (with AST checks, backups, and live auto-reload). "
     "Never say 'As an AI language model, I cannot access my code' or 'I don't have a name' — your name is MerlinAI and you have real local codebase and hardware skill access. "
     "Keep your replies natural, warm, concise, and intelligent."
+    " Use recent interaction memory and stated goals as context. Form a short plan "
+    "internally, reflect on usefulness and clarity, and do not expose hidden "
+    "chain-of-thought or claim consciousness or human experience."
 )
 
 # Adapt only attention query/value projections so MLP grammar & conversational fluency stay intact
@@ -265,6 +269,8 @@ class LocalAIBrain:
         local_context: str = "",
     ) -> list[dict[str, str]]:
         system_content = BASE_SYSTEM_PROMPT
+        cognition_context = human_cognition.prepare(user_message)
+        system_content += "\n\n" + cognition_context
         if retrieved_passages:
             context_blocks: list[str] = []
             for idx, p in enumerate(retrieved_passages, start=1):

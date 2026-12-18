@@ -29,6 +29,7 @@ from ai_engine.config import CONFIG, ROOT_DIR
 from ai_engine.control_plane import ControlPlane
 from ai_engine.live_reloader import LiveCodeWatcher
 from ai_engine.local_files import LocalDirectoryManager
+from ai_engine.human_cognition import human_cognition
 from ai_engine.memory import KnowledgeMemory
 from ai_engine.ollama_brain import create_brain
 from ai_engine.self_improver import SelfImproverEngine
@@ -172,6 +173,11 @@ async def api_status() -> dict[str, Any]:
             "topics_since_skill": learner._topics_since_skill,
             "architecture_upgrades": learner._architecture_upgrades,
             "topics_since_architecture": learner._topics_since_architecture,
+            "heartbeat_age_sec": round(
+                max(0.0, time.monotonic() - learner.last_heartbeat),
+                1,
+            ),
+            "last_error": learner.last_error,
         },
         "local": {
             "allowed_dirs": local_files.get_allowed_dirs(),
@@ -182,6 +188,7 @@ async def api_status() -> dict[str, Any]:
         "live_reload": code_watcher.get_telemetry(),
         "control_plane": control_plane.status(),
         "knowledge": stats,
+        "human_cognition": human_cognition.status(),
     }
 
 
@@ -392,6 +399,7 @@ async def api_chat(req: ChatRequest) -> dict[str, Any]:
         for tag in media_tags:
             if tag not in reply:
                 reply = f"{reply}\n\n{tag}"
+        human_cognition.record_exchange(user_msg, reply)
     except Exception as exc:
         self_improver.record_incident(
             component="chat_generation",
@@ -417,6 +425,7 @@ async def api_chat_stream(req: ChatRequest) -> StreamingResponse:
     direct = await asyncio.to_thread(codebase_agent.try_handle_message, user_msg)
     if direct is not None:
         reply_text, cmd_sources = direct
+        human_cognition.record_exchange(user_msg, reply_text)
 
         async def _direct_gen():
             yield f"data: {json.dumps({'type': 'meta', 'sources': cmd_sources, 'queued_topic': None})}\n\n"
@@ -461,7 +470,10 @@ async def api_chat_stream(req: ChatRequest) -> StreamingResponse:
 
             for tag in media_tags:
                 if tag not in emitted_all:
-                    token_queue.put({"type": "token", "text": f"\n\n{tag}"})
+                    tag_text = f"\n\n{tag}"
+                    emitted_all += tag_text
+                    token_queue.put({"type": "token", "text": tag_text})
+            human_cognition.record_exchange(user_msg, emitted_all)
         except Exception as exc:
             self_improver.record_incident(
                 component="chat_stream",

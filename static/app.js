@@ -22,10 +22,14 @@ const lossSparkline = document.getElementById("lossSparkline");
 const autoLearnToggle = document.getElementById("autoLearnToggle");
 const learnerActivity = document.getElementById("learnerActivity");
 const processLearnerActivity = document.getElementById("processLearnerActivity");
+const processLearnerHeartbeat = document.getElementById("processLearnerHeartbeat");
+const processLearnerError = document.getElementById("processLearnerError");
 const processControlPlane = document.getElementById("processControlPlane");
 const processWorkers = document.getElementById("processWorkers");
 const processTasks = document.getElementById("processTasks");
 const processUpdatedAt = document.getElementById("processUpdatedAt");
+const processCognition = document.getElementById("processCognition");
+const processEventList = document.getElementById("processEventList");
 const learnForm = document.getElementById("learnForm");
 const learnInput = document.getElementById("learnInput");
 const learnBtn = document.getElementById("learnBtn");
@@ -722,6 +726,15 @@ async function refreshStatus() {
     if (processLearnerActivity) {
       processLearnerActivity.textContent = lr.current_activity || "Idle";
     }
+    if (processLearnerHeartbeat) {
+      processLearnerHeartbeat.textContent =
+        lr.heartbeat_age_sec !== undefined
+          ? `${lr.heartbeat_age_sec.toFixed(1)}s ago`
+          : "Unknown";
+    }
+    if (processLearnerError) {
+      processLearnerError.textContent = lr.last_error || "None";
+    }
 
     const cp = data.control_plane;
     if (processControlPlane) {
@@ -736,6 +749,27 @@ async function refreshStatus() {
       processTasks.textContent = cp
         ? `${cp.queued_tasks} queued • ${cp.completed} done • ${cp.failed} failed`
         : "0 queued • 0 done";
+    }
+    if (processEventList) {
+      const events = cp && Array.isArray(cp.recent_events) ? cp.recent_events : [];
+      processEventList.innerHTML = "";
+      if (events.length === 0) {
+        const li = document.createElement("li");
+        li.textContent = lr.current_activity || "Waiting for model activity...";
+        processEventList.appendChild(li);
+      } else {
+        events.slice(-8).reverse().forEach((item) => {
+          const li = document.createElement("li");
+          li.innerHTML = `<time>${item.time}</time> ${item.event}`;
+          processEventList.appendChild(li);
+        });
+      }
+    }
+    if (processCognition) {
+      const cognition = data.human_cognition;
+      processCognition.textContent = cognition
+        ? `${cognition.episodes} episodes • ${cognition.goals.length} planning goals • ${cognition.reflections.length} reflections`
+        : "Cognition state unavailable";
     }
     if (processUpdatedAt) {
       processUpdatedAt.textContent = `Updated ${new Date().toLocaleTimeString([], {

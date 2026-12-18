@@ -4,8 +4,8 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>MerlinAI — Local Self-Learning GPU AI</title>
-  <link rel="stylesheet" href="/static/styles.css?v=1.6" />
-  <link rel="stylesheet" href="/static/merlin_theme.css?v=1.6" />
+  <link rel="stylesheet" href="/static/styles.css?v=1.9" />
+  <link rel="stylesheet" href="/static/merlin_theme.css?v=1.9" />
 </head>
 <body>
   <div class="app-layout">
@@ -42,6 +42,14 @@
             <strong id="processLearnerActivity">Idle</strong>
           </div>
           <div class="process-item">
+            <span class="process-label">Learner heartbeat</span>
+            <strong id="processLearnerHeartbeat">Starting...</strong>
+          </div>
+          <div class="process-item process-item-wide">
+            <span class="process-label">Learner error</span>
+            <strong id="processLearnerError">None</strong>
+          </div>
+          <div class="process-item">
             <span class="process-label">Control plane</span>
             <strong id="processControlPlane">Inactive</strong>
           </div>
@@ -53,6 +61,16 @@
             <span class="process-label">Tasks</span>
             <strong id="processTasks">0 queued • 0 done</strong>
           </div>
+          <div class="process-item process-item-wide">
+            <span class="process-label">Interaction memory</span>
+            <strong id="processCognition">0 episodes • planning goals 0 • reflections 0</strong>
+          </div>
+        </div>
+        <div class="process-events">
+          <div class="process-label">Live activity stream</div>
+          <ul id="processEventList" class="process-event-list">
+            <li>Waiting for model activity...</li>
+          </ul>
         </div>
       </section>
 
@@ -256,6 +274,6 @@
     </aside>
   </div>
 
-  <script src="/static/app.js?v=1.6"></script>
+  <script src="/static/app.js?v=1.9"></script>
 </body>
 </html>

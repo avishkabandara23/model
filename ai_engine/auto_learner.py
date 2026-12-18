@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import time
 from pathlib import Path
 import threading
 from typing import Any
@@ -45,6 +46,8 @@ class AutoInternetLearner:
         self._topics_since_architecture = 0
         self._architecture_upgrades = 0
         self.control_plane: Any | None = None
+        self.last_heartbeat: float = 0.0
+        self.last_error: str = ""
 
     def start_background_loop(self) -> None:
         if self._worker is not None and self._worker.is_alive():
@@ -225,13 +228,16 @@ class AutoInternetLearner:
         return result
 
     def _loop(self) -> None:
+        self.last_heartbeat = time.monotonic()
         # Ensure neural model is ready before background training cycles begin
         try:
             self.brain.ensure_loaded()
         except Exception as exc:
+            self.last_error = str(exc)
             self.memory.log_event("error", f"Model load error: {exc}")
 
         while not self._stop_event.is_set():
+            self.last_heartbeat = time.monotonic()
             if not self.enabled:
                 self.current_activity = "Paused"
                 self._wake_event.wait(timeout=5.0)
@@ -312,6 +318,7 @@ class AutoInternetLearner:
                         )
                         self._topics_since_architecture = 0
                 except Exception as exc:
+                    self.last_error = str(exc)
                     self.memory.complete_topic(topic, success=False)
                     self.memory.log_event("error", f"Auto-learn error on '{topic}': {exc}")
                     if self.self_improver is not None:
@@ -339,5 +346,6 @@ class AutoInternetLearner:
                         self._run_training_cycle(min_required=1)
                 self.current_activity = "Idle (waiting for new topics)"
 
-            self._wake_event.wait(timeout=self.config.crawl_interval_sec)
+            wait_sec = min(float(self.config.crawl_interval_sec), 5.0)
+            self._wake_event.wait(timeout=wait_sec)
             self._wake_event.clear()

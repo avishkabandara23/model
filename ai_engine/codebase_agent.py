@@ -150,6 +150,51 @@ class CodebaseAgent:
         """Route an upgrade goal to the right part of the codebase: UI files or a new Python skill."""
         if has_ui_intent(goal, require_action=False):
             new_css, notes = self.ui_designer.plan_changes(goal)
+            if "styles.css" in goal.lower():
+                styles_path = self.root_dir / "static" / "styles.css"
+                if styles_path.is_file():
+                    styles_text = styles_path.read_text(encoding="utf-8")
+                    bubble_match = re.search(
+                        r"--user-bubble\s*:\s*(#[0-9a-fA-F]{6})",
+                        new_css or "",
+                    )
+                    if bubble_match is None:
+                        named_colors = {
+                            "purple": "#7c3aed",
+                            "violet": "#8b5cf6",
+                            "pink": "#db2777",
+                            "blue": "#2563eb",
+                            "green": "#16a34a",
+                            "emerald": "#10b981",
+                            "orange": "#ea580c",
+                            "red": "#dc2626",
+                        }
+                        for name, color in named_colors.items():
+                            if re.search(rf"\b{name}\b", goal.lower()):
+                                bubble_match = re.match(r"(.+)", color)
+                                if bubble_match:
+                                    break
+                        if bubble_match is not None:
+                            desired = bubble_match.group(1)
+                        else:
+                            desired = None
+                    else:
+                        desired = bubble_match.group(1)
+                    if desired:
+                        updated_styles = re.sub(
+                            r"(--user-bubble\s*:\s*)#[0-9a-fA-F]{6}",
+                            rf"\g<1>{desired}",
+                            styles_text,
+                            count=1,
+                        )
+                        if updated_styles != styles_text:
+                            res = self.self_improver.apply_verified_edit(
+                                rel_path="static/styles.css",
+                                new_content=updated_styles,
+                                reason="Synchronize requested styles.css UI change",
+                                origin="chat_ui_designer",
+                            )
+                            return {**res, "notes": notes or [f"Changed user chat bubble to {desired}"]}
             if new_css is None:
                 return {
                     "success": True,
@@ -164,6 +209,28 @@ class CodebaseAgent:
                 reason="UI redesign: " + "; ".join(notes)[:160],
                 origin="chat_ui_designer",
             )
+            if "styles.css" in goal.lower():
+                styles_path = self.root_dir / "static" / "styles.css"
+                if styles_path.is_file():
+                    styles_text = styles_path.read_text(encoding="utf-8")
+                    bubble_match = re.search(
+                        r"--user-bubble\s*:\s*(#[0-9a-fA-F]{6})",
+                        new_css,
+                    )
+                    if bubble_match:
+                        updated_styles = re.sub(
+                            r"(--user-bubble\s*:\s*)#[0-9a-fA-F]{6}",
+                            rf"\g<1>{bubble_match.group(1)}",
+                            styles_text,
+                            count=1,
+                        )
+                        if updated_styles != styles_text:
+                            self.self_improver.apply_verified_edit(
+                                rel_path="static/styles.css",
+                                new_content=updated_styles,
+                                reason="Synchronize requested styles.css UI change",
+                                origin="chat_ui_designer",
+                            )
             return {**res, "notes": notes}
         return self.self_improver.synthesize_and_install_upgrade(goal)
 
