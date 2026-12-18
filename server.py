@@ -158,6 +158,10 @@ async def api_status() -> dict[str, Any]:
         "learner": {
             "enabled": learner.enabled,
             "current_activity": learner.current_activity,
+            "skills_created": learner._skills_created,
+            "topics_since_skill": learner._topics_since_skill,
+            "architecture_upgrades": learner._architecture_upgrades,
+            "topics_since_architecture": learner._topics_since_architecture,
         },
         "local": {
             "allowed_dirs": local_files.get_allowed_dirs(),

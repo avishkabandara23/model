@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 import threading
 from typing import Any
@@ -9,9 +10,11 @@ from typing import Any
 from .brain import LocalAIBrain
 from .config import AIConfig, CONFIG
 from .dataset_builder import build_conversational_samples
+from .gated_rewriter import GatedRewriter
 from .local_files import LocalDirectoryManager
 from .memory import KnowledgeMemory
 from .web_harvester import WebHarvester
+from .config import ROOT_DIR
 
 
 class AutoInternetLearner:
@@ -39,6 +42,15 @@ class AutoInternetLearner:
         self._wake_event = threading.Event()
         self._action_lock = threading.Lock()
         self._worker: threading.Thread | None = None
+        self._topics_since_skill = 0
+        self._skills_created = 0
+        self._topics_since_architecture = 0
+        self._architecture_upgrades = 0
+        self._gated_rewriter = (
+            GatedRewriter(self_improver, ROOT_DIR)
+            if self_improver is not None
+            else None
+        )
 
     def start_background_loop(self) -> None:
         if self._worker is not None and self._worker.is_alive():
@@ -243,6 +255,99 @@ class AutoInternetLearner:
                             >= self.config.min_samples_per_train_cycle
                         ):
                             self._run_training_cycle()
+                    if docs_added > 0:
+                        self._topics_since_skill += 1
+                        self._topics_since_architecture += 1
+                    try:
+                        skill_every = int(
+                            os.environ.get("MERLINAI_AUTO_SKILL_INTERVAL", "5")
+                        )
+                    except (TypeError, ValueError):
+                        skill_every = 5
+                    auto_skills = os.environ.get(
+                        "MERLINAI_AUTO_SKILLS", "1"
+                    ).lower() not in {"0", "false", "no", "off"}
+                    if (
+                        auto_skills
+                        and skill_every > 0
+                        and self._topics_since_skill >= skill_every
+                        and self.self_improver is not None
+                    ):
+                        self.current_activity = f"Designing a skill inspired by: {topic}"
+                        goal = (
+                            "Choose and create one useful, self-contained MerlinAI hot-loaded "
+                            "Python skill inspired by the recently learned topic "
+                            f"{topic!r}. You may choose the skill name, triggers, and useful "
+                            "behavior yourself. Keep it safe and practical, use only installed "
+                            "Python modules, and do not claim capabilities the skill cannot implement."
+                        )
+                        try:
+                            result = self.self_improver.synthesize_and_install_upgrade(goal)
+                            self._skills_created += 1
+                            self.memory.log_event(
+                                "upgrade",
+                                "Autonomous learner created skill "
+                                f"{result.get('file', 'unknown')} inspired by '{topic}'.",
+                            )
+                            self._topics_since_skill = 0
+                        except Exception as exc:
+                            self.memory.log_event(
+                                "error",
+                                f"Autonomous skill creation failed for '{topic}': {exc}",
+                            )
+                            self._topics_since_skill = 0
+                    try:
+                        architecture_every = int(
+                            os.environ.get("MERLINAI_AUTO_ARCHITECTURE_INTERVAL", "20")
+                        )
+                    except (TypeError, ValueError):
+                        architecture_every = 20
+                    architecture_enabled = os.environ.get(
+                        "MERLINAI_AUTO_ARCHITECTURE", "1"
+                    ).lower() not in {"0", "false", "no", "off"}
+                    if (
+                        architecture_enabled
+                        and architecture_every > 0
+                        and self._topics_since_architecture >= architecture_every
+                        and self._gated_rewriter is not None
+                    ):
+                        candidates = [
+                            "ai_engine/live_reloader.py",
+                            "ai_engine/memory.py",
+                            "ai_engine/auto_learner.py",
+                            "ai_engine/brain.py",
+                            "server.py",
+                        ]
+                        rel_path = candidates[
+                            self._architecture_upgrades % len(candidates)
+                        ]
+                        self.current_activity = (
+                            f"Proposing architecture upgrade for {rel_path}"
+                        )
+                        goal = (
+                            "Review this recently relevant architecture component and make "
+                            "one conservative improvement for reliability, maintainability, "
+                            "or learning throughput inspired by "
+                            f"{topic!r}. Keep the change small, preserve public behavior "
+                            "unless improvement requires a compatible change, and never "
+                            "remove safety checks."
+                        )
+                        try:
+                            result = self._gated_rewriter.rewrite(rel_path, goal)
+                            self._architecture_upgrades += 1
+                            self.memory.log_event(
+                                "upgrade",
+                                "Autonomous learner applied gated architecture upgrade "
+                                f"to '{rel_path}' inspired by '{topic}'.",
+                            )
+                        except Exception as exc:
+                            self.memory.log_event(
+                                "error",
+                                f"Autonomous architecture upgrade failed for "
+                                f"'{rel_path}': {exc}",
+                            )
+                        finally:
+                            self._topics_since_architecture = 0
                 except Exception as exc:
                     self.memory.complete_topic(topic, success=False)
                     self.memory.log_event("error", f"Auto-learn error on '{topic}': {exc}")
@@ -251,6 +356,20 @@ class AutoInternetLearner:
                             component="auto_learner", error=str(exc), auto_heal=True
                         )
             else:
+                # Queue exhausted — replenish broad starter topics instead of going
+                # dormant permanently. Requeueing refreshes the known topics and lets
+                # their newly discovered links expand the learning graph again.
+                seed_topics = getattr(self.config, "seed_topics", [])
+                if seed_topics:
+                    replenished = self.memory.enqueue_topics(
+                        seed_topics, priority=10, requeue_if_exists=True
+                    )
+                    if replenished:
+                        self.memory.log_event(
+                            "discover",
+                            f"Replenished {replenished} starter topics for continuous learning.",
+                        )
+
                 # Queue exhausted — check if any leftover samples need training
                 if self.memory.count_untrained_samples() > 0:
                     with self._action_lock:

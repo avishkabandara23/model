@@ -12,6 +12,36 @@ $env:MERLINAI_AUTO_UPGRADE_COOLDOWN_SEC="30"
 Set `MERLINAI_AUTO_UPGRADE=0` to disable it. Automatic reviews may create only
 hot-loaded skills; protected immune-system files are not rewritten automatically. — Local Self-Learning & Self-Healing GPU AI
 
+## Autonomous skill creation
+
+While internet learning is enabled, MerlinAI can propose, synthesize, verify, and
+hot-load its own useful skills. By default, this runs after every 5 successfully
+learned topics:
+
+```powershell
+$env:MERLINAI_AUTO_SKILLS="1"
+$env:MERLINAI_AUTO_SKILL_INTERVAL="5"
+```
+
+Set `MERLINAI_AUTO_SKILLS=0` to disable autonomous skill creation. Skills still pass
+the existing syntax, safety, backup, and hot-load verification pipeline. — Local Self-Learning & Self-Healing GPU AI
+
+## Gated autonomous architecture upgrades
+
+While internet learning is enabled, MerlinAI can make conservative gated upgrades to
+selected core architecture components after a configurable number of learned topics.
+Candidates include the live reloader, memory, learner, neural brain, and server.
+Each proposal uses the sandboxed gate pipeline, backup/rollback support, AST and
+safety checks, and `tests/gate_smoke.py`.
+
+```powershell
+$env:MERLINAI_AUTO_ARCHITECTURE="1"
+$env:MERLINAI_AUTO_ARCHITECTURE_INTERVAL="20"
+```
+
+Set `MERLINAI_AUTO_ARCHITECTURE=0` to disable architecture upgrades. Protected
+immune-system files are never selected for autonomous rewrites. — Local Self-Learning & Self-Healing GPU AI
+
 A **100% private, self-hosted conversational AI** engineered for an **NVIDIA GeForce GTX 1650 (4 GB VRAM)** laptop server — with **zero Gemini, ChatGPT, or cloud AI APIs**.
 
 MerlinAI runs its own neural network weights locally on your GPU, **automatically learns and fine-tunes itself from the internet**, and **inspects, self-heals, and self-upgrades its own codebase live**.
