@@ -107,39 +107,45 @@ class CodebaseAgent:
         msg = user_message.strip()
         low = msg.lower()
 
-        # 1. Self-Heal / Diagnostics Request
-        if any(re.search(pat, low) for pat in HEAL_PATTERNS):
+        # 1. Exact /heal slash command or Undo / Rollback
+        if re.match(r"^\s*/heal\s*$", low):
             return self._handle_heal()
 
-        # 2. Undo / Rollback Last Codebase Edit (or coordinated multi-file batch)
         if any(re.search(pat, low) for pat in ROLLBACK_PATTERNS):
             return self._handle_rollback_latest()
 
-        # 3. Asking whether MerlinAI can access / rewrite / modify its own codebase
+        # 2. Asking whether MerlinAI can access / rewrite / modify its own codebase
         if any(re.search(pat, low) for pat in CAPABILITY_INQUIRY_PATTERNS):
             return self.build_capability_affirmation()
 
-        # 4. Explicit Search-and-Replace in a Named Project File
+        # 3. Explicit Search-and-Replace in a Named Project File
         #    e.g. "in server.py replace 'foo' with 'bar'"
         explicit_rep = self._try_explicit_file_replace(msg)
         if explicit_rep is not None:
             return explicit_rep
 
-        # 5. Coordinated Full-Codebase Multi-Layer Upgrade ("upgrade your entire codebase...", "/upgrade-all")
+        # 4. Coordinated Full-Codebase Multi-Layer Upgrade ("upgrade your entire codebase...", "/upgrade-all")
         is_full, full_goal = is_full_codebase_upgrade_request(msg)
         if is_full:
             return self._handle_full_codebase_upgrade(full_goal, progress_cb=progress_cb)
 
-        # 6. Targeted LLM Rewrite of a Named Project File (e.g. "rewrite builtin_tools.py to ...")
+        # 5. Targeted LLM Rewrite of a Named Project File (e.g. "rewrite builtin_tools.py to ...")
         file_rewrite = self._try_targeted_file_rewrite(msg)
         if file_rewrite is not None:
             return file_rewrite
 
-        # 7. Actionable Multi-Step Task Execution ("task: ...", "execute task ...", "create a file docs/...")
+        # 6. Actionable Multi-Step Task Execution ("task: ...", "execute task ...", "create a file docs/...")
         is_task, extracted_task = is_actionable_task_request(msg)
         if is_task:
             res = self.task_executor.execute_task(extracted_task, progress_cb=progress_cb)
             return res["reply"], res["sources"]
+
+        # 7. Standalone Self-Heal / Diagnostics Request (only when not combined with upgrade/write/task verbs)
+        if any(re.search(pat, low) for pat in HEAL_PATTERNS) and not re.search(
+            r"\b(?:upgrade|write|save|create|generate|task|execute|rewrite|re\s*write|patch|edit|modify|implement)\b",
+            low,
+        ):
+            return self._handle_heal()
 
         # 8. Natural-Language UI Redesign (themes, colours, fonts, layout) -> static/merlin_theme.css
         if has_ui_intent(msg):

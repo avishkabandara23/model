@@ -1290,8 +1290,8 @@ class TaskExecutor:
     def _extract_target_write_path(self, task_prompt: str) -> str | None:
         """Extract explicit relative file path when user asks to create/write/save a file."""
         patterns = [
-            r"\b(?:create|write|save|generate|export|output|make)\b[^.\n]{0,80}?[`'\"]([A-Za-z0-9_./\\-]+\.(?:md|txt|py|json|csv|html|css|js|yaml|yml))[`'\"]",
             r"\b(?:to|into|in|as|named|called|file|script|report)\s+[`'\"]?([A-Za-z0-9_./\\-]+\.(?:md|txt|py|json|csv|html|css|js|yaml|yml))[`'\"]?",
+            r"\b(?:create|write|save|generate|export|output|make)\b[^.\n]{0,90}?[`'\"]?([A-Za-z0-9_./\\-]+\.(?:md|txt|py|json|csv|html|css|js|yaml|yml))[`'\"]?",
         ]
         for pat in patterns:
             m = re.search(pat, task_prompt, flags=re.IGNORECASE)
