@@ -9,6 +9,7 @@ from typing import Any
 from .config import CONFIG, ROOT_DIR
 from .local_files import LocalDirectoryManager
 from .self_improver import PROTECTED_IMMUNE_FILES, SelfImproverEngine
+from .ui_designer import THEME_REL_PATH, UI_CAPABILITIES_HELP, UIDesigner, has_ui_intent
 
 NAMED_COLORS: dict[str, str] = {
     "emerald": "#10b981",
@@ -79,6 +80,7 @@ class CodebaseAgent:
         self.self_improver = self_improver
         self.local_files = local_files
         self.root_dir = root_dir.resolve()
+        self.ui_designer = UIDesigner(self.root_dir)
 
     def try_handle_message(
         self, user_message: str
@@ -105,10 +107,9 @@ class CodebaseAgent:
         if explicit_rep is not None:
             return explicit_rep
 
-        # 5. Natural-Language UI / CSS Styling Self-Rewrite (static/styles.css)
-        css_edit = self._try_css_style_rewrite(msg)
-        if css_edit is not None:
-            return css_edit
+        # 5. Natural-Language UI Redesign (themes, colours, fonts, layout) -> static/merlin_theme.css
+        if has_ui_intent(msg):
+            return self._handle_ui_request(msg)
 
         # 6. Natural-Language Config Parameter Self-Rewrite (ai_engine/config.py)
         if any(
@@ -135,7 +136,86 @@ class CodebaseAgent:
                 if len(goal) >= 4:
                     return self._handle_upgrade(goal)
 
+        # 9. Vague "change/upgrade your code" with no concrete goal -> honest guidance (never fake success)
+        if re.search(r"\b(?:upgrade|improve|change|modify|rewrite|re\s*write|edit|update|fix|extend)\b", low) and re.search(
+            r"\byourself\b|\byour\s+(?:own\s+)?(?:code|codebase|program|source|files?)\b|\bown\s+code(?:base)?\b", low
+        ):
+            return self._build_upgrade_guidance()
+
         return None
+
+    def run_upgrade_goal(self, goal: str) -> dict[str, Any]:
+        """Route an upgrade goal to the right part of the codebase: UI files or a new Python skill."""
+        if has_ui_intent(goal, require_action=False):
+            new_css, notes = self.ui_designer.plan_changes(goal)
+            if new_css is None:
+                return {
+                    "success": True,
+                    "changed": False,
+                    "file": THEME_REL_PATH,
+                    "notes": notes,
+                    "message": "Those UI changes are already applied.",
+                }
+            res = self.self_improver.apply_verified_edit(
+                rel_path=THEME_REL_PATH,
+                new_content=new_css,
+                reason="UI redesign: " + "; ".join(notes)[:160],
+                origin="chat_ui_designer",
+            )
+            return {**res, "notes": notes}
+        return self.self_improver.synthesize_and_install_upgrade(goal)
+
+    def _handle_ui_request(self, msg: str) -> tuple[str, list[dict[str, str]]]:
+        try:
+            res = self.run_upgrade_goal(msg)
+        except Exception as exc:
+            return (
+                f"I tried to edit my interface, but the verifier rejected the change and kept the previous design:\n`{exc}`",
+                [{"title": "Self-Healer Guard", "section": "Protected", "url": "skill://self_heal"}],
+            )
+        return self._format_ui_result(res)
+
+    def _format_ui_result(self, res: dict[str, Any]) -> tuple[str, list[dict[str, str]]]:
+        notes = res.get("notes") or []
+        if not res.get("changed"):
+            return (
+                "Those interface changes are already active, so there was nothing new to edit.\n\n" + UI_CAPABILITIES_HELP,
+                [{"title": f"Local: {THEME_REL_PATH}", "section": "Unchanged", "url": f"local://{THEME_REL_PATH}"}],
+            )
+        lines = ["I edited my own interface code. Changes made:"]
+        lines += [f"- {n}" for n in notes]
+        lines.append(
+            f"\n- **File:** `{res['file']}` (Upgrade **#{res.get('upgrade_id', '?')}**, backup saved)"
+        )
+        lines.append("- **Live reload:** your browser refreshes automatically in about 2 seconds.")
+        diff_snippet = (res.get("diff") or "").strip()
+        if diff_snippet:
+            if len(diff_snippet) > 1500:
+                diff_snippet = diff_snippet[:1500] + "\n... (diff truncated)"
+            lines.append(f"\n```diff\n{diff_snippet}\n```")
+        lines.append("\nSay \"undo your last code change\" to revert, or \"reset the UI\" to restore the original design.")
+        return "\n".join(lines), [
+            {"title": f"Rewrote: {res['file']}", "section": f"Upgrade #{res.get('upgrade_id', '?')}", "url": f"local://{res['file']}"},
+            {"title": "Skill: UIDesigner", "section": "Verified & Backed Up", "url": "skill://ui_designer"},
+        ]
+
+    def _build_upgrade_guidance(self) -> tuple[str, list[dict[str, str]]]:
+        reply = (
+            "I can change my own code, but I need a concrete goal so I edit the right file "
+            "(otherwise I'd only be pretending). Examples that work right now:\n\n"
+            "**Interface (edits `static/merlin_theme.css`):**\n"
+            "- \"Upgrade the UI\" (modern refresh with animations)\n"
+            "- \"Switch to light mode\" / \"use the ocean theme\"\n"
+            "- \"Make the text bigger\" / \"hide the sidebar\"\n\n"
+            "**New abilities (writes a new Python skill in `ai_engine/skills/`):**\n"
+            "- \"Upgrade your codebase to take a screenshot\"\n"
+            "- \"Upgrade your codebase to check disk space and battery\"\n"
+            "- \"Add a skill to convert celsius to fahrenheit\"\n\n"
+            "**Settings (edits `ai_engine/config.py`):**\n"
+            "- \"Set temperature to 0.4\" / \"give longer replies 512 tokens\"\n\n"
+            "**Exact edits:** `in static/index.html replace \"old text\" with \"new text\"`"
+        )
+        return reply, [{"title": "Skill: CodebaseAgent", "section": "Guidance", "url": "skill://codebase_agent"}]
 
     def contains_false_refusal(self, reply_text: str) -> bool:
         """Detect if base 0.5B weights slipped into a stock 'As an AI language model I cannot access my code' refusal."""
@@ -212,7 +292,9 @@ class CodebaseAgent:
 
     def _handle_upgrade(self, goal: str) -> tuple[str, list[dict[str, str]]]:
         try:
-            res = self.self_improver.synthesize_and_install_upgrade(goal)
+            res = self.run_upgrade_goal(goal)
+            if "notes" in res:
+                return self._format_ui_result(res)
             return self._format_edit_success(res, goal=goal)
         except Exception as exc:
             return (
