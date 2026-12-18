@@ -1,0 +1,440 @@
+"""Natural-language agent enabling MerlinAI to inspect, rewrite, heal, and upgrade its own codebase from chat."""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+from typing import Any
+
+from .config import CONFIG, ROOT_DIR
+from .local_files import LocalDirectoryManager
+from .self_improver import PROTECTED_IMMUNE_FILES, SelfImproverEngine
+
+NAMED_COLORS: dict[str, str] = {
+    "emerald": "#10b981",
+    "green": "#16a34a",
+    "teal": "#0d9488",
+    "cyan": "#0891b2",
+    "blue": "#2563eb",
+    "indigo": "#4f46e5",
+    "purple": "#7c3aed",
+    "violet": "#8b5cf6",
+    "pink": "#db2777",
+    "rose": "#e11d48",
+    "red": "#dc2626",
+    "orange": "#ea580c",
+    "amber": "#d97706",
+    "gold": "#ca8a04",
+    "slate": "#334155",
+    "dark": "#090b10",
+    "black": "#050608",
+}
+
+CAPABILITY_INQUIRY_PATTERNS = [
+    r"\bcan\s+you\b.*\b(?:access|read|edit|modify|change|update|rewrite|re\s*write|upgrade|heal|fix)\b.*\b(?:own\s+)?(?:code|codebase|source|files|program|yourself)\b",
+    r"\b(?:are\s+you\s+able|do\s+you\s+have\s+(?:the\s+)?(?:ability|capability|access))\b.*\b(?:code|codebase|source|files|modify|rewrite|re\s*write)\b",
+    r"\bhow\s+(?:do|can)\s+you\b.*\b(?:rewrite|re\s*write|modify|edit|upgrade|heal)\b.*\b(?:code|codebase|yourself)\b",
+]
+
+ROLLBACK_PATTERNS = [
+    r"\b(?:undo|rollback|roll\s+back|revert)\b.*\b(?:last|previous|recent)\b.*\b(?:change|edit|upgrade|patch|code)\b",
+    r"^\s*/rollback\s*$",
+]
+
+HEAL_PATTERNS = [
+    r"^\s*/heal\s*$",
+    r"\b(?:run\s+)?self[\s\-]*heal(?:ing)?\b",
+    r"\b(?:diagnose|check|audit|repair)\b.*\b(?:your(?:self)?|own)?\s*(?:health|codebase|subsystems|system)\b",
+]
+
+UPGRADE_ACTION_PATTERNS = [
+    r"^\s*/upgrade\s+(.+)$",
+    r"(?:upgrade|improve|extend)\s+(?:your(?:self|\s+own)?(?:\s+code(?:base)?)?)\s+(?:to|with|so\s+that|by\s+adding)\s+(.+)",
+    r"(?:add|create|write|build)\s+(?:a\s+)?(?:new\s+)?(?:skill|capability|feature|module|function)\s+(?:in\s+your\s+code(?:base)?\s+)?(?:to|that|for|which)\s+(.+)",
+    r"(?:rewrite|re\s*write|modify|update)\s+your\s+(?:own\s+)?code(?:base)?\s+(?:to|so\s+that)\s+(.+)",
+]
+
+FALSE_REFUSAL_MARKERS = (
+    "as an ai language model",
+    "don't have the capability to directly access",
+    "do not have the capability to directly access",
+    "cannot directly access or modify my own code",
+    "can't directly access or modify my own code",
+    "cannot perform actions that would require actual physical access",
+    "i don't have access to my own codebase",
+    "i do not have access to my own codebase",
+)
+
+
+class CodebaseAgent:
+    """Interprets natural-language codebase queries and executes verified code reads, edits, and upgrades."""
+
+    def __init__(
+        self,
+        *,
+        self_improver: SelfImproverEngine,
+        local_files: LocalDirectoryManager,
+        root_dir: Path = ROOT_DIR,
+    ) -> None:
+        self.self_improver = self_improver
+        self.local_files = local_files
+        self.root_dir = root_dir.resolve()
+
+    def try_handle_message(
+        self, user_message: str
+    ) -> tuple[str, list[dict[str, str]]] | None:
+        """Return (reply_markdown, source_badges) if user_message is a codebase action or capability query."""
+        msg = user_message.strip()
+        low = msg.lower()
+
+        # 1. Self-Heal / Diagnostics Request
+        if any(re.search(pat, low) for pat in HEAL_PATTERNS):
+            return self._handle_heal()
+
+        # 2. Undo / Rollback Last Codebase Edit
+        if any(re.search(pat, low) for pat in ROLLBACK_PATTERNS):
+            return self._handle_rollback_latest()
+
+        # 3. Asking whether OwnAI can access / rewrite / modify its own codebase
+        if any(re.search(pat, low) for pat in CAPABILITY_INQUIRY_PATTERNS):
+            return self.build_capability_affirmation()
+
+        # 4. Explicit Search-and-Replace in a Named Project File
+        #    e.g. "in server.py replace 'foo' with 'bar'"
+        explicit_rep = self._try_explicit_file_replace(msg)
+        if explicit_rep is not None:
+            return explicit_rep
+
+        # 5. Natural-Language UI / CSS Styling Self-Rewrite (static/styles.css)
+        css_edit = self._try_css_style_rewrite(msg)
+        if css_edit is not None:
+            return css_edit
+
+        # 6. Natural-Language Config Parameter Self-Rewrite (ai_engine/config.py)
+        if any(
+            k in low
+            for k in ("rewrite", "re write", "change", "set", "update", "modify", "edit")
+        ) and any(
+            k in low
+            for k in ("temperature", "max_new_tokens", "max tokens", "crawl_interval", "longer replies")
+        ):
+            cfg_res = self.self_improver._try_structured_config_upgrade(msg)
+            if cfg_res is not None:
+                return self._format_edit_success(cfg_res, goal=msg)
+
+        # 7. Targeted LLM Rewrite of a Named Project File (e.g. "rewrite builtin_tools.py to ...")
+        file_rewrite = self._try_targeted_file_rewrite(msg)
+        if file_rewrite is not None:
+            return file_rewrite
+
+        # 8. Natural-Language Autonomous Skill / Codebase Upgrade
+        for pat in UPGRADE_ACTION_PATTERNS:
+            m = re.search(pat, msg, flags=re.IGNORECASE)
+            if m:
+                goal = m.group(1).strip().rstrip(".!?")
+                if len(goal) >= 4:
+                    return self._handle_upgrade(goal)
+
+        return None
+
+    def contains_false_refusal(self, reply_text: str) -> bool:
+        """Detect if base 0.5B weights slipped into a stock 'As an AI language model I cannot access my code' refusal."""
+        low = reply_text.lower()
+        return any(marker in low for marker in FALSE_REFUSAL_MARKERS)
+
+    def build_capability_affirmation(self) -> tuple[str, list[dict[str, str]]]:
+        entries = self.local_files.list_accessible_files(max_files=200)
+        status = self.self_improver.get_status_summary()
+        skills = status["skills"]
+        skill_names = ", ".join(f"`{s['name']}`" for s in skills) or "none"
+        key_files = ", ".join(f"`{e.rel_path}`" for e in entries[:10])
+
+        reply = (
+            f"**Yes — I have direct read and verified write access to my own codebase** at "
+            f"`{self.root_dir.as_posix()}`.\n\n"
+            f"- **Visible Project Files:** {len(entries)} files ({key_files}, ...)\n"
+            f"- **Hot-Loaded Skills:** {len(skills)} active ({skill_names})\n"
+            f"- **Recorded Upgrades in Backup Vault:** {status['total_upgrades']}\n\n"
+            "You can ask me in plain English right here in chat to inspect or rewrite my code:\n"
+            "1. **Read my code:** *\"What is inside `ai_engine/config.py`?\"* or *\"Show me `server.py`\"*\n"
+            "2. **Rewrite my config or UI live:** *\"Change user chat bubble color to purple in `styles.css`\"* or *\"Set `temperature` to `0.35` in `config.py`\"*\n"
+            "3. **Write & hot-load new Python code:** *\"Upgrade your codebase to check my free disk space\"*\n"
+            "4. **Self-heal or undo:** *\"Run self-heal\"* or *\"Undo your last code change\"*\n\n"
+            "Every code edit automatically creates a backup snapshot in `data/code_backups/`, verifies Python AST & compilation, and live-reloads automatically."
+        )
+        sources = [
+            {
+                "title": f"Codebase: {self.root_dir.as_posix()}",
+                "section": "Read/Write Access Active",
+                "url": f"local://{self.root_dir.as_posix()}",
+            },
+            {
+                "title": "Skill: SelfImproverEngine",
+                "section": "AST + Backup Protected",
+                "url": "skill://self_improver",
+            },
+        ]
+        return reply, sources
+
+    def _handle_heal(self) -> tuple[str, list[dict[str, str]]]:
+        diag = self.self_improver.run_self_diagnostics_and_heal()
+        lines = [f"**{diag['summary']}**\n"]
+        for c in diag["checks"]:
+            icon = "[OK]" if c["healthy"] else "[WARN]"
+            lines.append(f"- {icon} **{c['subsystem']}**: {c['detail']}")
+        if diag["actions_taken"]:
+            lines.append("\n**Automatic Repairs Performed:**")
+            for act in diag["actions_taken"]:
+                lines.append(f"- {act}")
+        return "\n".join(lines), [
+            {"title": "Self-Healer Watchdog", "section": "Diagnostics", "url": "skill://self_heal"}
+        ]
+
+    def _handle_rollback_latest(self) -> tuple[str, list[dict[str, str]]]:
+        summary = self.self_improver.get_status_summary()
+        for item in summary["recent_upgrades"]:
+            if not item.get("rolled_back"):
+                res = self.self_improver.rollback_by_id(int(item["id"]))
+                return (
+                    f"Rolled back Upgrade **#{res['upgrade_id']}** on `{res['file']}` and restored the previous healthy snapshot. Live auto-reloader will refresh automatically.",
+                    [
+                        {
+                            "title": f"Rolled Back: {res['file']}",
+                            "section": f"Upgrade #{res['upgrade_id']}",
+                            "url": f"local://{res['file']}",
+                        }
+                    ],
+                )
+        return (
+            "There are no active codebase upgrades in history to roll back right now.",
+            [{"title": "Backup Vault", "section": "Clean", "url": "skill://rollback"}],
+        )
+
+    def _handle_upgrade(self, goal: str) -> tuple[str, list[dict[str, str]]]:
+        try:
+            res = self.self_improver.synthesize_and_install_upgrade(goal)
+            return self._format_edit_success(res, goal=goal)
+        except Exception as exc:
+            return (
+                f"I attempted to write and verify that codebase upgrade, but my safety verifier blocked the candidate patch to keep my codebase 100% healthy:\n`{exc}`",
+                [{"title": "Self-Healer Guard", "section": "Protected", "url": "skill://self_heal"}],
+            )
+
+    def _try_explicit_file_replace(
+        self, msg: str
+    ) -> tuple[str, list[dict[str, str]]] | None:
+        """Handle explicit instructions like: in static/index.html replace "Old" with "New"."""
+        m = re.search(
+            r"(?:in|inside)\s+[`'\"]?([A-Za-z0-9_./\\-]+\.[A-Za-z0-9]+)[`'\"]?\s+replace\s+[`'\"](.+?)[`'\"]\s+with\s+[`'\"](.+?)[`'\"]",
+            msg,
+            flags=re.IGNORECASE | re.DOTALL,
+        )
+        if not m:
+            return None
+
+        raw_file, old_str, new_str = m.group(1), m.group(2), m.group(3)
+        rel_path = self._resolve_project_rel_path(raw_file)
+        if not rel_path:
+            return (
+                f"I couldn't find `{raw_file}` inside `{self.root_dir.as_posix()}`.",
+                [],
+            )
+
+        target = self.root_dir / rel_path
+        current = target.read_text(encoding="utf-8", errors="replace")
+        if old_str not in current:
+            return (
+                f"I read `{rel_path}`, but the exact text `{old_str}` wasn't found in that file.",
+                [{"title": f"Local: {rel_path}", "section": "Checked", "url": f"local://{rel_path}"}],
+            )
+
+        updated = current.replace(old_str, new_str, 1)
+        try:
+            res = self.self_improver.apply_verified_edit(
+                rel_path=rel_path,
+                new_content=updated,
+                reason=f"Chat replace in {rel_path}",
+                origin="chat_code_rewrite",
+            )
+            return self._format_edit_success(res, goal=f"Replace text in `{rel_path}`")
+        except Exception as exc:
+            return (
+                f"My AST/compile verifier rejected that change to `{rel_path}` and auto-restored the healthy backup:\n`{exc}`",
+                [{"title": "Self-Healer Guard", "section": "Auto-Restored", "url": "skill://self_heal"}],
+            )
+
+    def _try_css_style_rewrite(
+        self, msg: str
+    ) -> tuple[str, list[dict[str, str]]] | None:
+        """Allow natural-language live UI theme rewriting in static/styles.css."""
+        low = msg.lower()
+        if not any(
+            w in low for w in ("color", "theme", "background", "bubble", "accent", "styles.css", "css")
+        ):
+            return None
+        if not any(
+            w in low for w in ("change", "set", "make", "rewrite", "re write", "update", "modify", "edit")
+        ):
+            return None
+
+        hex_match = re.search(r"(#[0-9a-fA-F]{6})\b", msg)
+        chosen_hex = hex_match.group(1) if hex_match else None
+        chosen_name = chosen_hex or ""
+        if not chosen_hex:
+            for cname, chex in NAMED_COLORS.items():
+                if re.search(rf"\b{cname}\b", low):
+                    chosen_hex = chex
+                    chosen_name = f"{cname} ({chex})"
+                    break
+        if not chosen_hex:
+            return None
+
+        css_var = "--primary"
+        target_desc = "primary accent"
+        if "user" in low or "bubble" in low:
+            css_var = "--user-bubble"
+            target_desc = "user chat bubble"
+        elif "ai" in low or "assistant" in low:
+            css_var = "--ai-bubble"
+            target_desc = "assistant chat bubble"
+        elif "background" in low or "bg" in low:
+            css_var = "--bg-root"
+            target_desc = "app background"
+        elif "accent" in low or "button" in low:
+            css_var = "--accent"
+            target_desc = "accent button"
+
+        css_path = self.root_dir / "static" / "styles.css"
+        if not css_path.exists():
+            return None
+        css_text = css_path.read_text(encoding="utf-8")
+        new_css = re.sub(
+            rf"({re.escape(css_var)}\s*:\s*)#[0-9a-fA-F]{{3,8}}(\s*;)",
+            rf"\g<1>{chosen_hex}\2",
+            css_text,
+            count=1,
+        )
+        if new_css == css_text:
+            return None
+
+        res = self.self_improver.apply_verified_edit(
+            rel_path="static/styles.css",
+            new_content=new_css,
+            reason=f"Updated {css_var} ({target_desc}) to {chosen_name}",
+            origin="chat_ui_rewrite",
+        )
+        return self._format_edit_success(
+            res, goal=f"Change {target_desc} (`{css_var}`) to {chosen_name}"
+        )
+
+    def _try_targeted_file_rewrite(
+        self, msg: str
+    ) -> tuple[str, list[dict[str, str]]] | None:
+        """Rewrite a specifically named modular project file using the local GPU model + 3-gate verification."""
+        m = re.search(
+            r"^\s*(?:please\s+)?(?:rewrite|re\s*write|edit|modify|update|patch)\s+[`'\"]?([A-Za-z0-9_./\\-]+\.(?:py|js|css|html|md))[`'\"]?\s+(?:to|so\s+that|and)\s+(.+)$",
+            msg,
+            flags=re.IGNORECASE,
+        )
+        if not m:
+            return None
+
+        raw_file, instruction = m.group(1), m.group(2).strip()
+        rel_path = self._resolve_project_rel_path(raw_file)
+        if not rel_path:
+            return None
+        if rel_path in PROTECTED_IMMUNE_FILES:
+            return (
+                f"`{rel_path}` is a protected self-healing immune-system file, so I keep it read-only to guarantee I can always recover from bad edits. I can safely rewrite skills, `ai_engine/config.py`, `static/*`, and other modules!",
+                [{"title": "Immune Guard", "section": rel_path, "url": "skill://self_heal"}],
+            )
+
+        target = self.root_dir / rel_path
+        current = target.read_text(encoding="utf-8", errors="replace")
+        if len(current.splitlines()) > 160:
+            return (
+                f"I read `{rel_path}` ({len(current.splitlines())} lines). To rewrite a large core module safely without truncating logic on a 4 GB GPU, tell me either:\n"
+                f"- `in {rel_path} replace \"old text\" with \"new text\"`, or\n"
+                f"- Ask me to add the new behavior as a hot-loaded module in `ai_engine/skills/` (e.g. *\"upgrade your codebase to {instruction}\"*).",
+                [{"title": f"Local: {rel_path}", "section": "Inspected", "url": f"local://{rel_path}"}],
+            )
+
+        if self.self_improver.brain is None:
+            return None
+        self.self_improver.brain.ensure_loaded()
+
+        lang = target.suffix.lstrip(".")
+        sys_p = (
+            f"You are editing MerlinAI's own project file `{rel_path}`. "
+            f"Output ONLY the complete updated file contents inside one ```{lang} ... ``` block, preserving all existing required exports and valid syntax."
+        )
+        usr_p = (
+            f"Current contents of `{rel_path}`:\n```{lang}\n{current}\n```\n\n"
+            f"Rewrite `{rel_path}` to satisfy this instruction:\n{instruction}"
+        )
+
+        raw_out = self.self_improver._generate_code_with_gpu(sys_p, usr_p)
+        updated_code = self.self_improver._extract_python_code(raw_out)
+        try:
+            res = self.self_improver.apply_verified_edit(
+                rel_path=rel_path,
+                new_content=updated_code,
+                reason=f"Chat rewrite: {instruction[:90]}",
+                origin="chat_file_rewrite",
+            )
+            return self._format_edit_success(res, goal=f"Rewrite `{rel_path}`: {instruction}")
+        except Exception as exc:
+            return (
+                f"I generated an edit for `{rel_path}`, but my verification guard caught an issue and automatically restored the healthy backup:\n`{exc}`",
+                [{"title": "Self-Healer Guard", "section": "Auto-Restored", "url": "skill://self_heal"}],
+            )
+
+    def _resolve_project_rel_path(self, raw_name: str) -> str | None:
+        norm = raw_name.strip().replace("\\", "/").lstrip("/")
+        direct = (self.root_dir / norm).resolve()
+        if direct.is_file() and direct.is_relative_to(self.root_dir):
+            return direct.relative_to(self.root_dir).as_posix()
+
+        # Match by basename across accessible project files
+        for entry in self.local_files.list_accessible_files(max_files=200):
+            if entry.rel_path.lower() == norm.lower() or entry.abs_path.name.lower() == norm.lower():
+                return entry.rel_path
+        return None
+
+    @staticmethod
+    def _format_edit_success(
+        res: dict[str, Any], goal: str
+    ) -> tuple[str, list[dict[str, str]]]:
+        diff_snippet = (res.get("diff") or "").strip()
+        if len(diff_snippet) > 1200:
+            diff_snippet = diff_snippet[:1200] + "\n... (diff truncated)"
+
+        reload_note = (
+            "Live watcher detected the backend change and is auto-reloading the server."
+            if res.get("requires_restart")
+            else "Hot-loaded live immediately (no server restart needed)."
+        )
+
+        lines = [
+            f"I modified my own codebase to accomplish: **{goal}**",
+            f"- **Modified File:** `{res['file']}` (Upgrade **#{res.get('upgrade_id', 1)}**)",
+            f"- **Backup Snapshot:** `{res.get('backup_file') or 'new file (rollback removes cleanly)'}`",
+            f"- **Live Reload:** {reload_note}",
+        ]
+        if diff_snippet:
+            lines.append(f"\n```diff\n{diff_snippet}\n```")
+        lines.append("\n*(Say \"undo your last code change\" anytime to roll this back.)*")
+
+        sources = [
+            {
+                "title": f"Rewrote: {res['file']}",
+                "section": f"Upgrade #{res.get('upgrade_id', 1)}",
+                "url": f"local://{res['file']}",
+            },
+            {
+                "title": "Skill: SelfImproverEngine",
+                "section": "Verified & Backed Up",
+                "url": "skill://self_improver",
+            },
+        ]
+        return "\n".join(lines), sources

@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MerlinAI — Local Self-Learning GPU AI</title>
+  <link rel="stylesheet" href="/static/styles.css?v=1.4" />
+</head>
+<body>
+  <div class="app-layout">
+    <!-- Left Main Conversational Panel -->
+    <main class="chat-panel">
+      <header class="topbar">
+        <div class="brand">
+          <div class="brand-logo">M</div>
+          <div>
+            <h1>MerlinAI <span class="badge-local">100% Local GPU</span></h1>
+            <p class="subtitle">Private self-learning neural network • No Gemini or ChatGPT APIs</p>
+          </div>
+        </div>
+        <div class="topbar-actions">
+          <div id="engineStatusPill" class="status-pill">
+            <span class="dot"></span>
+            <span id="engineStatusText">Connecting...</span>
+          </div>
+          <button id="clearChatBtn" class="btn btn-ghost" title="Clear conversation">Clear Chat</button>
+        </div>
+      </header>
+
+      <section id="chatMessages" class="chat-messages">
+        <div class="welcome-card" id="welcomeCard">
+          <h2>MerlinAI Local Server is Live</h2>
+          <p>
+            Running directly on your laptop GPU while continuously reading the internet, inspecting its own local codebase, and self-healing/upgrading live.
+          </p>
+          <div class="starter-chips">
+            <button class="chip" data-prompt="Hi Merlin! What is your name and what can you do?">Hi Merlin!</button>
+            <button class="chip" data-prompt="/heal">Run Self-Heal Diagnostics</button>
+            <button class="chip" data-prompt="Can you access and rewrite your own codebase?">Codebase Access</button>
+            <button class="chip" data-prompt="Take a photo with my webcam">Test Webcam Vision</button>
+          </div>
+        </div>
+      </section>
+
+      <footer class="chat-composer">
+        <button type="button" id="scrollBottomBtn" class="scroll-bottom-btn" hidden>
+          ↓ Latest messages
+        </button>
+        <form id="chatForm" class="composer-box">
+          <textarea
+            id="chatInput"
+            rows="1"
+            placeholder="Talk to MerlinAI... (Ask anything, request live code upgrades, or snap a webcam photo)"
+          ></textarea>
+          <button type="submit" id="sendBtn" class="btn btn-primary">Send</button>
+        </form>
+      </footer>
+    </main>
+
+    <!-- Right Live Brain, Internet Harvester & GPU Training Studio -->
+    <aside class="studio-sidebar">
+      <!-- GPU & Neural Brain Card -->
+      <div class="card">
+        <div class="card-header">
+          <h3>GPU &amp; Neural Brain</h3>
+          <span id="gpuNameBadge" class="tag">Detecting GPU...</span>
+        </div>
+        <div class="vram-meter">
+          <div class="meter-labels">
+            <span>VRAM Usage</span>
+            <span id="vramText">0 / 0 MB</span>
+          </div>
+          <div class="progress-track">
+            <div id="vramBar" class="progress-fill" style="width: 0%"></div>
+          </div>
+        </div>
+        <div class="metrics-grid">
+          <div class="metric-box">
+            <span class="metric-label">Pages Learned</span>
+            <strong id="statDocs">0</strong>
+          </div>
+          <div class="metric-box">
+            <span class="metric-label">Q&amp;A Pairs</span>
+            <strong id="statSamples">0</strong>
+          </div>
+          <div class="metric-box">
+            <span class="metric-label">GPU Steps</span>
+            <strong id="statSteps">0</strong>
+          </div>
+          <div class="metric-box">
+            <span class="metric-label">Latest Loss</span>
+            <strong id="statLoss">—</strong>
+          </div>
+        </div>
+        <div class="loss-chart-wrap">
+          <div class="chart-caption">
+            <span>Continual LoRA Training Loss</span>
+            <span id="untrainedBadge" class="muted-small">0 buffered</span>
+          </div>
+          <svg id="lossSparkline" viewBox="0 0 260 48" preserveAspectRatio="none"></svg>
+        </div>
+      </div>
+
+      <!-- Self-Heal & Autonomous Code Upgrade Card -->
+      <div class="card">
+        <div class="card-header">
+          <h3>Self-Heal &amp; Code Upgrade</h3>
+          <span id="skillsCountBadge" class="tag">1 skill</span>
+        </div>
+        <div id="healStatusBox" class="activity-banner">Watchdog active • All checks nominal</div>
+
+        <div class="dual-btn-row">
+          <button id="selfHealBtn" class="btn btn-secondary">Self-Heal Now</button>
+          <button id="hotRestartBtn" class="btn btn-ghost" title="Hot-restart via start.bat supervisor">Hot-Restart</button>
+        </div>
+
+        <form id="selfUpgradeForm" class="stack-form" style="margin-top: 9px; margin-bottom: 0;">
+          <label class="field-label" for="selfUpgradeInput">AI Self-Upgrade (Writes &amp; Verifies New Python Skill / Config)</label>
+          <div class="inline-input">
+            <input
+              type="text"
+              id="selfUpgradeInput"
+              placeholder="e.g. check free disk space, or set temperature to 0.4"
+            />
+            <button type="submit" id="selfUpgradeBtn" class="btn btn-accent">Upgrade</button>
+          </div>
+        </form>
+
+        <details class="code-patcher-details">
+          <summary>Inspect &amp; Patch Own Codebase (Safe Rollback)</summary>
+          <div class="stack-form teach-body">
+            <div class="inline-input">
+              <select id="codeFileSelect"></select>
+              <button type="button" id="loadCodeFileBtn" class="btn btn-ghost">Load</button>
+            </div>
+            <textarea id="codeEditorArea" rows="6" spellcheck="false" placeholder="Select a project file and click Load..."></textarea>
+            <button type="button" id="applyPatchBtn" class="btn btn-primary full-width">Verify AST &amp; Apply Patch</button>
+          </div>
+        </details>
+      </div>
+
+      <!-- Local Directory Access Card -->
+      <div class="card">
+        <div class="card-header">
+          <h3>Local Directory Access</h3>
+          <span id="localFilesCountBadge" class="tag">0 files</span>
+        </div>
+        <ul id="allowedDirsList" class="dir-list"></ul>
+
+        <form id="addDirForm" class="stack-form">
+          <label class="field-label" for="addDirInput">Grant Access to Another Local Folder</label>
+          <div class="inline-input">
+            <input
+              type="text"
+              id="addDirInput"
+              placeholder="e.g. C:\Users\avish\Documents\MyNotes"
+            />
+            <button type="submit" id="addDirBtn" class="btn btn-accent">Add</button>
+          </div>
+        </form>
+        <button id="scanLocalBtn" class="btn btn-secondary full-width">
+          Re-Scan &amp; Train on Local Files
+        </button>
+      </div>
+
+      <!-- Autonomous Internet Learning Controls -->
+      <div class="card">
+        <div class="card-header">
+          <h3>Internet Auto-Trainer</h3>
+          <label class="switch" title="Automatically crawl topics &amp; fine-tune GPU weights">
+            <input type="checkbox" id="autoLearnToggle" checked />
+            <span class="slider"></span>
+          </label>
+        </div>
+        <div class="activity-banner" id="learnerActivity">Idle</div>
+
+        <form id="learnForm" class="stack-form">
+          <label class="field-label" for="learnInput">Feed Topic or Public URL to Learn Now</label>
+          <div class="inline-input">
+            <input
+              type="text"
+              id="learnInput"
+              placeholder="e.g. Black holes, Rust language, or https://..."
+            />
+            <button type="submit" id="learnBtn" class="btn btn-accent">Learn</button>
+          </div>
+        </form>
+
+        <div class="button-row">
+          <button id="trainNowBtn" class="btn btn-secondary full-width">
+            Train GPU Weights Now
+          </button>
+        </div>
+      </div>
+
+      <!-- Direct Teach Custom Q&A -->
+      <details class="card details-card">
+        <summary>Teach Custom Q&amp;A / Identity</summary>
+        <form id="teachForm" class="stack-form teach-body">
+          <input type="text" id="teachPrompt" placeholder="When I ask: e.g. Who created you?" required />
+          <textarea id="teachReply" rows="2" placeholder="Answer: e.g. I was created by Avish and run on a local GTX 1650 server!" required></textarea>
+          <button type="submit" id="teachBtn" class="btn btn-accent full-width">Save &amp; Train Into GPU</button>
+        </form>
+      </details>
+
+      <!-- Live Feed & Learned Sources Tabs -->
+      <div class="card flex-grow-card">
+        <div class="tabs">
+          <button class="tab active" data-tab="logsTab">Activity</button>
+          <button class="tab" data-tab="upgradesTab">Upgrades</button>
+          <button class="tab" data-tab="docsTab">Web Pages</button>
+          <button class="tab" data-tab="queueTab">Queue</button>
+        </div>
+        <div id="logsTab" class="tab-pane active">
+          <ul id="logsList" class="feed-list"></ul>
+        </div>
+        <div id="upgradesTab" class="tab-pane">
+          <ul id="upgradesList" class="feed-list"></ul>
+        </div>
+        <div id="docsTab" class="tab-pane">
+          <ul id="docsList" class="feed-list"></ul>
+        </div>
+        <div id="queueTab" class="tab-pane">
+          <ul id="queueList" class="feed-list"></ul>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <script src="/static/app.js?v=1.4"></script>
+</body>
+</html>

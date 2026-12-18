@@ -1,0 +1,29 @@
+# Virtual environment & local toolchain
+.venv/
+.tools/
+venv/
+ENV/
+
+# Python cache
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Local AI weights, adapters, captures, and learned databases
+models/
+data/
+static/captures/
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.safetensors
+*.bin
+*.pt
+*.pth
+
+# Logs & OS files
+logs/
+*.log
+.DS_Store
+Thumbs.db
