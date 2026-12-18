@@ -632,7 +632,11 @@ async def api_chat_stream(req: ChatRequest) -> StreamingResponse:
                     token_queue.put({"type": "token", "text": reply_text})
                     final_recorded = reply_text
                 else:
-                    final_recorded = "".join(emitted_progress)
+                    joined_prog = "".join(emitted_progress)
+                    if reply_text and reply_text not in joined_prog and reply_text.startswith("I attempted"):
+                        token_queue.put({"type": "token", "text": "\n" + reply_text})
+                        joined_prog += "\n" + reply_text
+                    final_recorded = joined_prog
                 human_cognition.record_exchange(user_msg, final_recorded)
                 return
 

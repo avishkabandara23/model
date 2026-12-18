@@ -279,12 +279,14 @@ class SelfImproverEngine:
         actions_taken: list[str] = []
         checks: list[dict[str, Any]] = []
 
-        # Check 1: Python AST Syntax across entire codebase
-        py_files = [
-            p
-            for p in self.root_dir.rglob("*.py")
-            if not any(part in {".venv", ".tools", "__pycache__", "data", "models"} for part in p.parts)
-        ]
+        # Check 1: Python AST Syntax across entire codebase (pruning .venv/.tools so walk takes <10ms)
+        skip_dirs = {".venv", ".tools", "venv", "env", "__pycache__", ".git", "data", "models", "logs", "node_modules"}
+        py_files: list[Path] = []
+        for dirpath, dirnames, filenames in os.walk(self.root_dir):
+            dirnames[:] = [d for d in dirnames if d not in skip_dirs]
+            for fname in filenames:
+                if fname.endswith(".py"):
+                    py_files.append(Path(dirpath) / fname)
         broken_py: list[str] = []
         for py in py_files:
             rel = py.relative_to(self.root_dir).as_posix()

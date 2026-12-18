@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import py_compile
 import sys
 from pathlib import Path
@@ -9,15 +10,16 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-SKIP = {".venv", ".tools", "venv", "env", "__pycache__", "data", "models", ".git"}
+SKIP = {".venv", ".tools", "venv", "env", "__pycache__", "data", "models", ".git", "logs", "node_modules"}
 
 
 def main() -> None:
     print("gate 1: compile every Python file")
-    for p in sorted(ROOT.rglob("*.py")):
-        if any(part in SKIP for part in p.relative_to(ROOT).parts):
-            continue
-        py_compile.compile(str(p), doraise=True)
+    for dirpath, dirnames, filenames in os.walk(ROOT):
+        dirnames[:] = sorted(d for d in dirnames if d not in SKIP)
+        for fname in sorted(filenames):
+            if fname.endswith(".py"):
+                py_compile.compile(str(Path(dirpath) / fname), doraise=True)
 
     print("gate 2: import server and boot the app")
     from fastapi.testclient import TestClient

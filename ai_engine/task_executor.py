@@ -71,12 +71,12 @@ import re
 SKILL_NAME = "math_and_clock"
 SKILL_DESCRIPTION = "Evaluates math/scientific expressions, common unit conversions, and local date/time."
 TRIGGERS = [
-    "calculate",
-    "compute",
     "what time",
     "current time",
     "today's date",
     "what date",
+    "calculate",
+    "compute",
     "convert",
     "sqrt",
 ]
@@ -192,13 +192,14 @@ CODEBASE_ARCHITECT_SKILL_CODE = '''"""Self-upgraded Codebase Architecture & Live
 from __future__ import annotations
 
 import ast
+import os
 from pathlib import Path
 
 SKILL_NAME = "codebase_architect"
 SKILL_DESCRIPTION = "Scans MerlinAI's live project directory with Python AST to report exact module, class, function, and line counts."
 TRIGGERS = ["architecture report", "codebase stats", "codebase metrics", "line count", "count lines"]
 
-_SKIP = {".venv", ".tools", "venv", "env", "__pycache__", ".git", "data", "models", "logs", "node_modules"}
+_SKIP = {".venv", ".tools", "venv", "env", "__pycache__", ".git", "data", "models", "logs", "node_modules", ".pytest_cache"}
 
 
 def run(user_message: str) -> str | None:
@@ -214,29 +215,27 @@ def run(user_message: str) -> str | None:
     ui_files = 0
     ui_lines = 0
 
-    for p in sorted(root.rglob("*")):
-        if not p.is_file():
-            continue
-        rel_parts = p.relative_to(root).parts
-        if any(part in _SKIP for part in rel_parts):
-            continue
-        if p.suffix == ".py":
-            text = p.read_text(encoding="utf-8", errors="replace")
-            py_count += 1
-            py_lines += len(text.splitlines())
-            try:
-                tree = ast.parse(text)
-                for node in ast.walk(tree):
-                    if isinstance(node, ast.ClassDef):
-                        classes += 1
-                    elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                        functions += 1
-            except SyntaxError:
-                pass
-        elif p.suffix in {".html", ".css", ".js"}:
-            text = p.read_text(encoding="utf-8", errors="replace")
-            ui_files += 1
-            ui_lines += len(text.splitlines())
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = sorted(d for d in dirnames if d not in _SKIP)
+        for fname in sorted(filenames):
+            p = Path(dirpath) / fname
+            if p.suffix == ".py":
+                text = p.read_text(encoding="utf-8", errors="replace")
+                py_count += 1
+                py_lines += len(text.splitlines())
+                try:
+                    tree = ast.parse(text)
+                    for node in ast.walk(tree):
+                        if isinstance(node, ast.ClassDef):
+                            classes += 1
+                        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                            functions += 1
+                except SyntaxError:
+                    pass
+            elif p.suffix in {".html", ".css", ".js"}:
+                text = p.read_text(encoding="utf-8", errors="replace")
+                ui_files += 1
+                ui_lines += len(text.splitlines())
 
     return (
         f"Live Codebase AST Metrics ({root.as_posix()}): "
@@ -1034,12 +1033,13 @@ class TaskExecutor:
         ui_lines = 0
         api_routes: list[str] = []
 
-        for p in sorted(self.root_dir.rglob("*")):
-            if not p.is_file():
-                continue
-            rel_parts = p.relative_to(self.root_dir).parts
-            if any(part in SKIP_AUDIT_PARTS for part in rel_parts):
-                continue
+        project_files: list[Path] = []
+        for dirpath, dirnames, filenames in os.walk(self.root_dir):
+            dirnames[:] = sorted(d for d in dirnames if d not in SKIP_AUDIT_PARTS)
+            for fname in sorted(filenames):
+                project_files.append(Path(dirpath) / fname)
+
+        for p in sorted(project_files, key=lambda x: x.relative_to(self.root_dir).as_posix()):
             rel_posix = p.relative_to(self.root_dir).as_posix()
             if p.suffix == ".py":
                 text = p.read_text(encoding="utf-8", errors="replace")
@@ -1348,6 +1348,8 @@ class TaskExecutor:
         ext = Path(target_rel_path).suffix.lower()
         obs_joined = "\n\n".join(observations)[-6000:]
 
+        brain = self.self_improver.brain
+        is_strong_brain = bool(brain is not None and getattr(brain, "supports_gated_search_replace", False))
         if ext == ".py":
             sys_p = (
                 f"You are writing the Python 3.12 file `{target_rel_path}` inside MerlinAI. "
@@ -1359,9 +1361,12 @@ class TaskExecutor:
                 + (f"\nContext:\n{obs_joined}\n" if obs_joined else "")
                 + f"\nWrite complete valid Python code for `{target_rel_path}`."
             )
-            if self.self_improver.brain is not None:
+            if brain is not None:
                 raw = self.self_improver._generate_code_with_gpu(
-                    sys_p, usr_p, temperature=0.2, max_tokens=1400
+                    sys_p,
+                    usr_p,
+                    temperature=0.2,
+                    max_tokens=1400 if is_strong_brain else 220,
                 )
                 candidate = self.self_improver._extract_python_code(raw)
                 try:
@@ -1396,7 +1401,7 @@ class TaskExecutor:
         # Markdown / text / HTML reports: combine real audited facts + concise LLM prose if available
         audit = self._audit_codebase()
         llm_section = ""
-        if self.self_improver.brain is not None:
+        if is_strong_brain:
             try:
                 raw = self.self_improver._generate_code_with_gpu(
                     f"Write concise, accurate content for `{target_rel_path}` using ONLY the supplied verified facts.",
@@ -1455,7 +1460,11 @@ class TaskExecutor:
         modified_files: list[str],
         observations: list[str],
     ) -> str:
-        if self.self_improver.brain is not None and observations:
+        is_strong_brain = bool(
+            self.self_improver.brain is not None
+            and getattr(self.self_improver.brain, "supports_gated_search_replace", False)
+        )
+        if is_strong_brain and observations:
             try:
                 obs_text = "\n".join(observations)[-3500:]
                 summary = self.self_improver._generate_code_with_gpu(

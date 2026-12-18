@@ -475,3 +475,17 @@ select#codeFileSelect {
   --user-bubble: #7c3aed;
 }
 /* @end:colors */
+
+/* @block:upgrade_polish */
+.msg-bubble pre, .diff-preview {
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--primary) 28%, var(--border));
+  background: color-mix(in srgb, var(--bg-input) 88%, #000000);
+}
+.skill-pill, .local-pill, .source-pill {
+  transition: transform 0.14s ease, border-color 0.14s ease;
+}
+.skill-pill:hover, .local-pill:hover, .source-pill:hover {
+  transform: translateY(-1px);
+}
+/* @end:upgrade_polish */
