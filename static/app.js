@@ -80,17 +80,29 @@ function persistChatSession() {
   } catch (_e) {}
 }
 
+function stripThinkingTags(rawText) {
+  if (!rawText) return "";
+  let cleaned = String(rawText);
+  if (/<\s*\/think\s*>/i.test(cleaned)) {
+    cleaned = cleaned.replace(/^[\s\S]*?<\s*\/think\s*>\s*/i, "");
+  }
+  cleaned = cleaned.replace(/<\s*think\s*>[\s\S]*?(?:<\s*\/think\s*>|$)\s*/gi, "");
+  return cleaned;
+}
+
 function restoreChatSession() {
   try {
     const saved = sessionStorage.getItem("ownai_chat_history");
     if (!saved) return;
     const parsed = JSON.parse(saved);
     if (Array.isArray(parsed) && parsed.length > 0) {
-      chatHistory = parsed;
-      parsed.forEach((turn) => {
-        if (turn && (turn.role === "user" || turn.role === "assistant") && turn.content) {
-          appendMessage(turn.role, turn.content);
-        }
+      chatHistory = parsed.map((turn) => ({
+        role: turn.role,
+        content: turn.role === "assistant" ? stripThinkingTags(turn.content).trim() : turn.content,
+      })).filter((turn) => turn && (turn.role === "user" || turn.role === "assistant") && turn.content);
+      persistChatSession();
+      chatHistory.forEach((turn) => {
+        appendMessage(turn.role, turn.content);
       });
     }
   } catch (_e) {}
@@ -170,13 +182,14 @@ if (scrollBottomBtn) {
 
 function renderBubbleRichText(bubble, text) {
   bubble.innerHTML = "";
+  const cleanText = stripThinkingTags(text);
   const imgRegex = /!\[([^\]]*)\]\((\/static\/captures\/[A-Za-z0-9_.\-]+)\)/g;
   let lastIndex = 0;
   let match;
 
-  while ((match = imgRegex.exec(text)) !== null) {
+  while ((match = imgRegex.exec(cleanText)) !== null) {
     if (match.index > lastIndex) {
-      bubble.appendChild(document.createTextNode(text.slice(lastIndex, match.index)));
+      bubble.appendChild(document.createTextNode(cleanText.slice(lastIndex, match.index)));
     }
     const img = document.createElement("img");
     img.className = "chat-inline-img";
@@ -186,8 +199,8 @@ function renderBubbleRichText(bubble, text) {
     lastIndex = imgRegex.lastIndex;
   }
 
-  if (lastIndex < text.length) {
-    bubble.appendChild(document.createTextNode(text.slice(lastIndex)));
+  if (lastIndex < cleanText.length) {
+    bubble.appendChild(document.createTextNode(cleanText.slice(lastIndex)));
   }
 }
 
@@ -302,9 +315,10 @@ chatForm.addEventListener("submit", async (e) => {
       }
     }
 
-    if (fullReply.trim()) {
+    const cleanReply = stripThinkingTags(fullReply).trim();
+    if (cleanReply) {
       chatHistory.push({ role: "user", content: message });
-      chatHistory.push({ role: "assistant", content: fullReply });
+      chatHistory.push({ role: "assistant", content: cleanReply });
       if (chatHistory.length > 16) {
         chatHistory = chatHistory.slice(-16);
       }

@@ -42,8 +42,8 @@ class AIConfig:
     epochs_per_cycle: int = 1
 
     # Generation / Chat parameters
-    max_new_tokens: int = 2048
-    temperature: float = 0.2
+    max_new_tokens: int = 1024
+    temperature: float = 0.55
     top_p: float = 0.9
     rag_top_k: int = 3
 

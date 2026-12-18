@@ -47,10 +47,106 @@ def ollama_available(timeout: float = 1.5) -> bool:
 
 
 def _strip_think_blocks(text: str) -> str:
-    """Remove <think>...</think> reasoning blocks emitted by thinking models like Qwen3."""
-    cleaned = re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL | re.IGNORECASE)
-    cleaned = re.sub(r"<think>.*$", "", cleaned, flags=re.DOTALL | re.IGNORECASE)
+    """Remove <think>...</think> or template-prefilled ...</think> reasoning blocks."""
+    cleaned = text
+    if "</think>" in cleaned.lower():
+        cleaned = re.sub(r"^[\s\S]*?</think>\s*", "", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"<think>[\s\S]*?</think>\s*", "", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"<think>[\s\S]*$", "", cleaned, flags=re.IGNORECASE)
     return cleaned.strip()
+
+
+def _is_thinking_model(model_name: str) -> bool:
+    low = model_name.lower()
+    return any(tag in low for tag in ("qwen3", "qwq", "deepseek-r1", "-r1"))
+
+
+def _prepare_messages_no_think(model: str, messages: list[dict[str, str]]) -> list[dict[str, str]]:
+    """Append Qwen3's native /no_think soft-switch so older Ollama templates skip chain-of-thought."""
+    if "qwen3" not in model.lower() or not messages:
+        return messages
+    cloned = [dict(m) for m in messages]
+    for idx in range(len(cloned) - 1, -1, -1):
+        if cloned[idx].get("role") == "user":
+            content = cloned[idx].get("content", "")
+            if "/no_think" not in content and "/think" not in content:
+                cloned[idx]["content"] = f"{content}\n/no_think"
+            break
+    return cloned
+
+
+def _filter_thinking_stream(chunks: Iterator[str], model: str) -> Iterator[str]:
+    """Stream clean reply tokens while stripping <think>...</think> and prefilled ...</think> blocks."""
+    thinking_capable = _is_thinking_model(model)
+    buffer = ""
+    header_resolved = not thinking_capable
+    in_explicit_think = False
+
+    meta_monologue_re = re.compile(
+        r"^\s*(?:we are in a|the user (?:said|asked|wants|just|is)|okay,\s*(?:let'?s|the user)|"
+        r"hmm,\s*let|let me (?:think|analyze|craft|respond)|first,\s*the user)",
+        re.IGNORECASE,
+    )
+
+    for chunk in chunks:
+        if not chunk:
+            continue
+        if header_resolved and not in_explicit_think:
+            if "<think>" in chunk.lower():
+                idx = chunk.lower().find("<think>")
+                before = chunk[:idx]
+                if before:
+                    yield before
+                buffer = chunk[idx + 7 :]
+                in_explicit_think = True
+                continue
+            yield chunk
+            continue
+
+        buffer += chunk
+        low_buf = buffer.lower()
+
+        if in_explicit_think:
+            end_idx = low_buf.find("</think>")
+            if end_idx != -1:
+                after = buffer[end_idx + 8 :].lstrip()
+                buffer = ""
+                in_explicit_think = False
+                header_resolved = True
+                if after:
+                    yield after
+            continue
+
+        # Header resolution for thinking-capable models (handles `<think>...</think>` AND prefilled `...</think>`)
+        if "</think>" in low_buf:
+            end_idx = low_buf.rfind("</think>")
+            after = buffer[end_idx + 8 :].lstrip()
+            buffer = ""
+            header_resolved = True
+            if after:
+                yield after
+            continue
+
+        stripped_low = low_buf.lstrip()
+        if stripped_low.startswith("<think>"):
+            open_idx = low_buf.find("<think>")
+            buffer = buffer[open_idx + 7 :]
+            in_explicit_think = True
+            continue
+
+        # Wait at least 36 chars so `/no_think`'s immediate `\n</think>\n\n` is always caught;
+        # if no tag appeared and text does not look like internal meta-monologue, flush live!
+        if len(buffer) >= 36 and not stripped_low.startswith("<") and not meta_monologue_re.match(buffer):
+            header_resolved = True
+            out = buffer
+            buffer = ""
+            yield out
+
+    # End of stream fallback: strip any residual tags and flush if non-empty
+    if buffer and not in_explicit_think:
+        cleaned_tail = _strip_think_blocks(buffer)
+        if cleaned_tail:
+            yield cleaned_tail
 
 
 class OllamaBrain(LocalAIBrain):
@@ -98,12 +194,13 @@ class OllamaBrain(LocalAIBrain):
             self.status_text = f"Ready ({self.chat_model} via Ollama)"
 
     # ------------------------------------------------------------------ generation
-    def _chat_stream(
+    def _raw_ollama_chunks(
         self, model: str, messages: list[dict[str, str]], temperature: float, max_tokens: int
     ) -> Iterator[str]:
+        prepared_messages = _prepare_messages_no_think(model, messages)
         payload = {
             "model": model,
-            "messages": messages,
+            "messages": prepared_messages,
             "stream": True,
             "think": False,
             "keep_alive": "10m",
@@ -112,7 +209,7 @@ class OllamaBrain(LocalAIBrain):
                 "top_p": self.config.top_p,
                 "num_predict": max_tokens,
                 "num_ctx": NUM_CTX,
-                "repeat_penalty": 1.1,
+                "repeat_penalty": 1.08,
             },
         }
         self.status_text = "Generating reply..."
@@ -125,7 +222,7 @@ class OllamaBrain(LocalAIBrain):
             ) as resp:
                 if resp.status_code == 404 and model != self.chat_model:
                     self.code_model = self.chat_model
-                    yield from self._chat_stream(self.chat_model, messages, temperature, max_tokens)
+                    yield from self._raw_ollama_chunks(self.chat_model, messages, temperature, max_tokens)
                     return
                 if resp.status_code != 200:
                     body = resp.read().decode("utf-8", "replace")[:300]
@@ -143,6 +240,14 @@ class OllamaBrain(LocalAIBrain):
                         break
         finally:
             self.status_text = f"Ready ({self.chat_model} via Ollama)"
+
+    def _chat_stream(
+        self, model: str, messages: list[dict[str, str]], temperature: float, max_tokens: int
+    ) -> Iterator[str]:
+        yield from _filter_thinking_stream(
+            self._raw_ollama_chunks(model, messages, temperature, max_tokens),
+            model,
+        )
 
     def stream_chat(
         self,

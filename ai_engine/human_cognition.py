@@ -32,17 +32,26 @@ class HumanStyleCognition:
         try:
             data = json.loads(self.state_path.read_text(encoding="utf-8"))
             raw_eps = data.get("episodes", [])[-40:]
-            clean_eps = [
-                ep
-                for ep in raw_eps
-                if isinstance(ep, dict)
-                and not self._looks_corrupted(str(ep.get("assistant", "")))
-            ]
+            clean_eps = []
+            for ep in raw_eps:
+                if not isinstance(ep, dict):
+                    continue
+                cleaned_reply = self._strip_thinking(str(ep.get("assistant", "")))
+                if cleaned_reply and not self._looks_corrupted(cleaned_reply):
+                    clean_eps.append({**ep, "assistant": cleaned_reply})
             self.episodes = deque(clean_eps, maxlen=40)
             self.goals = deque(data.get("goals", [])[-12:], maxlen=12)
             self.reflections = deque(data.get("reflections", [])[-12:], maxlen=12)
         except (OSError, json.JSONDecodeError):
             pass
+
+    @staticmethod
+    def _strip_thinking(text: str) -> str:
+        cleaned = text
+        if "</think>" in cleaned.lower():
+            cleaned = re.sub(r"^[\s\S]*?</think>\s*", "", cleaned, flags=re.IGNORECASE)
+        cleaned = re.sub(r"<think>[\s\S]*?(?:</think>|$)\s*", "", cleaned, flags=re.IGNORECASE)
+        return cleaned.strip()
 
     @staticmethod
     def _looks_corrupted(text: str) -> bool:
@@ -81,31 +90,40 @@ class HumanStyleCognition:
     def prepare(self, user_message: str) -> str:
         with self._lock:
             message = " ".join(user_message.split())[:300]
+            low = message.lower().strip(" !?.")
+            is_greeting = low in {
+                "hi", "hello", "hey", "yo", "sup", "howdy", "hi merlin", "hello merlin",
+                "hey merlin", "good morning", "good afternoon", "good evening",
+                "how are you", "how's it going", "whats up", "what's up",
+            }
             question_words = re.findall(r"[a-zA-Z][a-zA-Z-]{3,}", message)
             if "?" in message or any(
-                word.lower() in {"learn", "discover", "why", "how", "what"}
+                word.lower() in {"learn", "discover", "why", "how", "what", "explain"}
                 for word in question_words
             ):
-                curiosity = f"Answer '{message[:90]}' directly and clearly."
+                curiosity = f"Answer '{message[:90]}' clearly and insightfully."
                 if curiosity not in self.goals:
                     self.goals.append(curiosity)
-            reflection_lines = [f"- {item}" for item in list(self.reflections)[-2:]]
 
-        sections = [
-            "Response guidance: Answer the user's current question directly, accurately, and concisely.",
-        ]
-        if reflection_lines:
-            sections.append("Recent reflection:\n" + "\n".join(reflection_lines))
-        return "\n".join(sections)
+        if is_greeting:
+            return (
+                "Style cue: The user just greeted you casually. Reply warmly and naturally like a real human "
+                "in 1-2 short sentences (do not mention GPU specs or file paths)."
+            )
+        return (
+            "Style cue: Give a natural, thoughtful, human-quality answer — clear, direct, well-structured, "
+            "and genuinely helpful without filler preambles or internal monologue."
+        )
 
     def record_exchange(self, user_message: str, assistant_reply: str) -> None:
-        if self._looks_corrupted(assistant_reply):
+        clean_reply = self._strip_thinking(assistant_reply)
+        if not clean_reply or self._looks_corrupted(clean_reply):
             return
         with self._lock:
             self.episodes.append(
                 {
                     "user": " ".join(user_message.split())[:400],
-                    "assistant": " ".join(assistant_reply.split())[:400],
+                    "assistant": " ".join(clean_reply.split())[:400],
                     "time": utc_now(),
                 }
             )

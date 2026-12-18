@@ -17,7 +17,12 @@ sys.path.insert(0, str(ROOT))
 from fastapi.testclient import TestClient
 
 from ai_engine.gated_rewriter import apply_blocks, parse_blocks
-from ai_engine.human_cognition import HumanStyleCognition
+from ai_engine.human_cognition import HumanStyleCognition, human_cognition
+from ai_engine.ollama_brain import (
+    _filter_thinking_stream,
+    _prepare_messages_no_think,
+    _strip_think_blocks,
+)
 from server import app, code_watcher, codebase_agent, control_plane, learner, self_improver
 
 
@@ -58,11 +63,44 @@ def main() -> None:
     assert len(blocks) == 1, f"Expected 1 parsed block, got {blocks}"
     assert apply_blocks("a = 0\nx = 1\n", blocks) == "a = 0\nx = 2\n"
 
-    print("2. Verify HumanStyleCognition quote check no longer drops legitimate code/JSON answers")
+    print("2. Verify HumanStyleCognition & Ollama Qwen3 thinking-leak suppression + natural human cues")
     legit_code_reply = 'Here is JSON: {"a": "1", "b": "2", "c": "3", "d": "4", "e": "5", "f": "6"}'
     assert not HumanStyleCognition._looks_corrupted(legit_code_reply)
     drifted_spam = '"United" "Germany" "United" "USA" "Germany" "United" "UK" "USA" "Germany" "United" "France" "Spain"'
     assert HumanStyleCognition._looks_corrupted(drifted_spam)
+
+    # Exact leaked Qwen3 prefilled monologue reported by user:
+    leaked_chunks = [
+        'We are in a new conversation. The user said "hi". I am MerlinAI, ',
+        "a local AI running on their NVIDIA GTX 1650 GPU.\n",
+        "Let me craft a response:\nI'll output that.\n</think>\n\n",
+        "Hey there! ",
+        "How's it going? What would you like to work on today?",
+    ]
+    filtered = "".join(_filter_thinking_stream(iter(leaked_chunks), "qwen3:4b"))
+    assert filtered == "Hey there! How's it going? What would you like to work on today?", f"Got: {filtered!r}"
+
+    # Immediate /no_think empty think tag stream:
+    fast_chunks = ["\n</think>\n\n", "Hi! ", "Great to see you."]
+    assert "".join(_filter_thinking_stream(iter(fast_chunks), "qwen3:4b")) == "Hi! Great to see you."
+
+    # Explicit <think>...</think> stream:
+    explicit_chunks = ["<think>\nInternal draft...\n</think>\n\n", "Clean human answer."]
+    assert "".join(_filter_thinking_stream(iter(explicit_chunks), "qwen3:4b")) == "Clean human answer."
+
+    # Clean stream with no thinking tags at all (Ollama >= 0.9 native strip):
+    clean_chunks = ["Hey! ", "Good to see you — what's on your mind today?"]
+    assert "".join(_filter_thinking_stream(iter(clean_chunks), "qwen3:4b")) == (
+        "Hey! Good to see you — what's on your mind today?"
+    )
+
+    # Verify /no_think appended cleanly for qwen3 user turn without mutating caller list:
+    orig_msgs = [{"role": "system", "content": "sys"}, {"role": "user", "content": "hi"}]
+    prep_msgs = _prepare_messages_no_think("qwen3:4b", orig_msgs)
+    assert prep_msgs[-1]["content"].endswith("\n/no_think")
+    assert orig_msgs[-1]["content"] == "hi"
+    assert _strip_think_blocks("".join(leaked_chunks)).startswith("Hey there!")
+    assert "do not mention GPU specs" in human_cognition.prepare("hi")
 
     print("3. Verify normal questions are NOT hijacked by CodebaseAgent / TaskExecutor")
     for normal_q in (
