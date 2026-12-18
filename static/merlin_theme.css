@@ -1,2 +1,47 @@
 /* MerlinAI managed UI theme — written by MerlinAI's UI designer.
    Say "reset the UI" in chat to restore the default design. */
+
+/* @block:modern */
+.topbar {
+  background: linear-gradient(120deg, var(--bg-panel) 0%, color-mix(in srgb, var(--primary) 18%, var(--bg-panel)) 100%);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.25);
+}
+.brand-logo {
+  box-shadow: 0 0 18px color-mix(in srgb, var(--primary) 55%, transparent);
+}
+.msg-row {
+  animation: merlinFadeUp 0.28s ease-out both;
+}
+@keyframes merlinFadeUp {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.msg-bubble {
+  border-radius: 18px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.22);
+}
+.msg-row.user .msg-bubble {
+  background: linear-gradient(135deg, var(--user-bubble), color-mix(in srgb, var(--user-bubble) 65%, var(--primary)));
+}
+.composer-box textarea {
+  border-radius: 22px;
+  padding: 12px 18px;
+}
+.composer-box .btn-primary {
+  border-radius: 22px;
+}
+.card {
+  border-radius: 14px;
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+.card:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.28);
+}
+.chip {
+  transition: transform 0.12s ease, border-color 0.15s, background 0.15s;
+}
+.chip:hover {
+  transform: translateY(-1px);
+}
+/* @end:modern */
