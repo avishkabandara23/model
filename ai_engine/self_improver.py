@@ -1072,6 +1072,13 @@ def run(user_message: str) -> str | None:
     def _generate_code_with_gpu(
         self, system_prompt: str, user_prompt: str, temperature: float = 0.25
     ) -> str:
+        if hasattr(self.brain, "generate_text"):
+            return self.brain.generate_text(
+                system_prompt,
+                user_prompt,
+                temperature=temperature,
+                max_tokens=420,
+            )
         messages = [
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": user_prompt},

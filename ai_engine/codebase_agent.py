@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from .config import CONFIG, ROOT_DIR
+from .gated_rewriter import GatedRewriter
 from .local_files import LocalDirectoryManager
 from .self_improver import PROTECTED_IMMUNE_FILES, SelfImproverEngine
 from .ui_designer import THEME_REL_PATH, UI_CAPABILITIES_HELP, UIDesigner, has_ui_intent
@@ -81,6 +82,7 @@ class CodebaseAgent:
         self.local_files = local_files
         self.root_dir = root_dir.resolve()
         self.ui_designer = UIDesigner(self.root_dir)
+        self.gated_rewriter = GatedRewriter(self_improver, self.root_dir)
 
     def try_handle_message(
         self, user_message: str
@@ -430,6 +432,24 @@ class CodebaseAgent:
                 f"`{rel_path}` is a protected self-healing immune-system file, so I keep it read-only to guarantee I can always recover from bad edits. I can safely rewrite skills, `ai_engine/config.py`, `static/*`, and other modules!",
                 [{"title": "Immune Guard", "section": rel_path, "url": "skill://self_heal"}],
             )
+
+        if (
+            self.self_improver.brain is not None
+            and hasattr(self.self_improver.brain, "generate_text")
+        ):
+            try:
+                res = self.gated_rewriter.rewrite(rel_path, instruction)
+            except Exception as exc:
+                return (
+                    f"I tried to rewrite `{rel_path}`, but a safety gate stopped it and your files are unchanged:\n\n{exc}",
+                    [{"title": "Self-Healer Guard", "section": "Gated rewrite", "url": "skill://self_heal"}],
+                )
+            reply, sources = self._format_edit_success(
+                res, goal=f"Rewrite `{rel_path}`: {instruction}"
+            )
+            if res.get("gate_report"):
+                reply += "\n\n**Safety gates passed:**\n" + res["gate_report"]
+            return reply, sources
 
         target = self.root_dir / rel_path
         current = target.read_text(encoding="utf-8", errors="replace")

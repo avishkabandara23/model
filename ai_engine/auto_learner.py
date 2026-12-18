@@ -160,6 +160,8 @@ class AutoInternetLearner:
         return docs_added, samples_added
 
     def _run_training_cycle(self, min_required: int | None = None) -> dict[str, Any] | None:
+        if not getattr(self.brain, "supports_training", True):
+            return None
         threshold = (
             min_required
             if min_required is not None

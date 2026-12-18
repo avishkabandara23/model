@@ -29,6 +29,7 @@ from ai_engine.config import CONFIG, ROOT_DIR
 from ai_engine.live_reloader import LiveCodeWatcher
 from ai_engine.local_files import LocalDirectoryManager
 from ai_engine.memory import KnowledgeMemory
+from ai_engine.ollama_brain import create_brain
 from ai_engine.self_improver import SelfImproverEngine
 from ai_engine.web_harvester import WebHarvester
 
@@ -37,7 +38,7 @@ STATIC_DIR = Path(__file__).resolve().parent / "static"
 memory = KnowledgeMemory(CONFIG.db_path, seed_topics=CONFIG.seed_topics)
 local_files = LocalDirectoryManager(memory=memory)
 harvester = WebHarvester(CONFIG)
-brain = LocalAIBrain(CONFIG)
+brain = create_brain(CONFIG)
 self_improver = SelfImproverEngine(
     memory=memory, brain=brain, local_manager=local_files
 )
